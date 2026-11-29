@@ -86,6 +86,70 @@ describe("VMMS fleet consumer", () => {
       response: { code: "VEHICLE_UNAVAILABLE" },
     });
   });
+  describe("the last list while VMMS is offline (spec bms/0026)", () => {
+    const offline = () => fetchMock.mockRejectedValue(new Error("offline"));
+    const online = () =>
+      fetchMock.mockImplementation(
+        async (input) =>
+          new Response(
+            JSON.stringify(
+              String(input).endsWith("/garages")
+                ? { garages: [{ id: "g1", name: "Main" }] }
+                : { vehicles: [vehicle] },
+            ),
+            { status: 200 },
+          ),
+      );
+
+    it("reports fresh before and after a good answer", async () => {
+      expect(fleet.fleetSource()).toEqual({ offline: false, updatedAt: null });
+      await fleet.vehicles();
+      expect(fleet.fleetSource()).toMatchObject({ offline: false });
+      expect(fleet.fleetSource().updatedAt).toEqual(expect.any(String));
+    });
+
+    it("shows the last list when VMMS goes down, with the time VMMS last answered", async () => {
+      await fleet.vehicles();
+      const { updatedAt } = fleet.fleetSource();
+      fleet.forgetCached();
+      offline();
+      expect((await fleet.vehicles())[0]).toMatchObject({ plateNumber: "ABC-123", garage: "Main" });
+      expect(fleet.fleetSource()).toEqual({ offline: true, updatedAt });
+    });
+
+    it("still refuses an assignment with 503 while showing the old list", async () => {
+      await fleet.vehicles();
+      fleet.forgetCached();
+      offline();
+      await fleet.vehicles();
+      await expect(fleet.assignmentResources("v1", "d1")).rejects.toMatchObject({
+        status: 503,
+        response: { code: "FLEET_UNAVAILABLE" },
+      });
+    });
+
+    it("waits 10 s before asking a down VMMS again, then reports fresh once it's back", async () => {
+      const now = jest.spyOn(Date, "now");
+      now.mockReturnValue(1_000_000);
+      await fleet.vehicles();
+      fleet.forgetCached();
+      offline();
+      await fleet.vehicles();
+      const callsWhileDown = fetchMock.mock.calls.length;
+      await fleet.vehicles();
+      expect(fetchMock.mock.calls.length).toBe(callsWhileDown);
+      now.mockReturnValue(1_011_000);
+      online();
+      await fleet.vehicles();
+      expect(fleet.fleetSource()).toMatchObject({ offline: false });
+    });
+
+    it("answers 503 when VMMS is down and BMS has no list yet", async () => {
+      offline();
+      await expect(fleet.vehicles()).rejects.toMatchObject({ status: 503 });
+      expect(fleet.fleetSource()).toEqual({ offline: false, updatedAt: null });
+    });
+  });
   it("never makes a temporary or erased role pickable", () => {
     const person = {
       id: "1",

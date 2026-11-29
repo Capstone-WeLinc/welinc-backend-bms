@@ -213,3 +213,30 @@ model NotificationOutbox {
   @@index([status, nextAttemptAt])
   @@map("notification_outbox")
 }
+
+// Messages VMMS sent (spec bms/0025): one row per eventId, so the same message again answers
+// `duplicate: true` and the same id with a different body answers 409 EVENT_ID_REUSED.
+model VmmsEventReceipt {
+  eventId    String   @id @map("event_id") @db.Uuid
+  // vehicle-availability (route A2) or fleet-changes (route A3)
+  route      String   @db.VarChar(40)
+  // sha256 of the checked fields, in a fixed order
+  bodyHash   String   @map("body_hash") @db.Char(64)
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+
+  @@map("vmms_event_receipts")
+}
+
+// The latest truck status VMMS sent (route A2, spec bms/0025). Keyed by the VMMS vehicle id with
+// no foreign key, like vehicle_dispatch_profiles. Only a higher eventVersion replaces a row.
+model VmmsVehicleStatus {
+  vehicleId    String   @id @map("vehicle_id") @db.Uuid
+  plateNumber  String   @map("plate_number") @db.VarChar(40)
+  // AVAILABLE, UNDER_REPAIR or UNDER_MAINTENANCE
+  status       String   @db.VarChar(32)
+  eventVersion Int      @map("event_version")
+  occurredAt   DateTime @map("occurred_at") @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("vmms_vehicle_statuses")
+}

@@ -140,5 +140,32 @@ describe('verify guards', () => {
         await answer(guard().canActivate(context(request(token)))),
       ).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } });
     });
+
+    describe('bound to one client', () => {
+      const bound = (clientId: string) =>
+        new (requireService('roster.read', clientId))(verifier) as {
+          canActivate: (c: ExecutionContext) => Promise<boolean>;
+        };
+
+      it('lets the named client in', async () => {
+        const req = request(await service());
+        await expect(bound('vmms').canActivate(context(req))).resolves.toBe(
+          true,
+        );
+      });
+
+      it('refuses another client with the scope with 403 FORBIDDEN', async () => {
+        const token = await service();
+        expect(
+          await answer(bound('vrms').canActivate(context(request(token)))),
+        ).toMatchObject({
+          status: 403,
+          body: {
+            code: 'FORBIDDEN',
+            message: 'This route does not accept calls from this service',
+          },
+        });
+      });
+    });
   });
 });

@@ -165,6 +165,12 @@ export class FleetService {
     return realRows;
   }
 
+  /** The availability page's list with where it came from, for the "VMMS offline" note (spec bms/0026). */
+  async vehicleAvailabilityWithSource() {
+    const vehicles = await this.vehicleAvailability();
+    return { vehicles, fleet: this.provider.fleetSource() };
+  }
+
   async vehicleAvailabilityDetails(id: string) {
     const vehicle = (await this.vehicleAvailability()).find((item) => item.id === id);
     if (!vehicle) throw new NotFoundException('Vehicle not found');
