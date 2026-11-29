@@ -20,6 +20,12 @@ export type AssignmentResources = {
   driver: { id: string; status: string } | null;
 };
 
+/**
+ * `offline`: VMMS couldn't be reached, so the list is the last copy BMS had. `updatedAt`: when VMMS
+ * last answered (null before its first answer).
+ */
+export type FleetSource = { offline: boolean; updatedAt: string | null };
+
 export interface FleetProvider {
   garages(): Promise<GarageRecord[]>;
   vehicles(): Promise<VehicleRecord[]>;
@@ -27,5 +33,9 @@ export interface FleetProvider {
   assignmentResources(vehicleId: string, driverId: string): Promise<AssignmentResources>;
   /** Saves only the BMS details; a driver is never created or removed here (spec bms/0012). */
   updateDriver(id: string, body: Record<string, unknown>): Promise<DriverRecord | undefined>;
+  /** Drops the cached truck and garage lists, so the next read asks VMMS (spec bms/0025). */
+  forgetCached(): void;
+  /** Whether the lists are VMMS's latest answer or the last copy while VMMS is offline (spec bms/0026). */
+  fleetSource(): FleetSource;
   close(): Promise<void>;
 }

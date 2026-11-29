@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Query, UseGuards } from '@nestjs/common';
 import { BmsRoles, DispatchAuthGuard } from '../dispatch-auth.guard';
 import { FleetService } from './fleet.service';
 
@@ -9,10 +9,11 @@ export class FleetController {
 
   @Get('garages') @BmsRoles('ADMIN', 'OPERATIONS') garages() { return this.fleet.garages(); }
   @Get('vehicles') @BmsRoles('ADMIN', 'OPERATIONS') vehicles() { return this.fleet.vehicles(); }
-  @Get('vehicle-availability') @BmsRoles('ADMIN', 'OPERATIONS') vehicleAvailability() { return this.fleet.vehicleAvailability(); }
+  // `?include=fleet` answers `{ vehicles, fleet: { offline, updatedAt } }` (spec bms/0026); without it, the plain list as before.
+  @Get('vehicle-availability') @BmsRoles('ADMIN', 'OPERATIONS') vehicleAvailability(@Query('include') include?: string) { return include === 'fleet' ? this.fleet.vehicleAvailabilityWithSource() : this.fleet.vehicleAvailability(); }
   @Get('vehicle-availability/:id/details') @BmsRoles('ADMIN', 'OPERATIONS') vehicleAvailabilityDetails(@Param('id') id: string) { return this.fleet.vehicleAvailabilityDetails(id); }
   // Keep these aliases under the existing gateway allow-list for older running gateways.
-  @Get('vehicles/availability') @BmsRoles('ADMIN', 'OPERATIONS') vehicleAvailabilityCompat() { return this.fleet.vehicleAvailability(); }
+  @Get('vehicles/availability') @BmsRoles('ADMIN', 'OPERATIONS') vehicleAvailabilityCompat(@Query('include') include?: string) { return include === 'fleet' ? this.fleet.vehicleAvailabilityWithSource() : this.fleet.vehicleAvailability(); }
   @Get('vehicles/availability/:id/details') @BmsRoles('ADMIN', 'OPERATIONS') vehicleAvailabilityDetailsCompat(@Param('id') id: string) { return this.fleet.vehicleAvailabilityDetails(id); }
   // Drivers and helpers are everyone with the role in Auth; there is no add or delete here (spec bms/0012).
   // The PATCH routes save only the BMS details.

@@ -23,9 +23,14 @@ import type {
   AssignmentResources,
   DriverRecord,
   FleetProvider,
+  FleetSource,
   GarageRecord,
   VehicleRecord,
 } from "./fleet-provider";
+
+const VEHICLES_PATH = "/vmms/fleet/vehicles";
+const GARAGES_PATH = "/vmms/fleet/garages";
+const STALE_RETRY_MS = 10_000;
 
 export type FleetVehicle = {
   id: string;
@@ -57,6 +62,10 @@ export class VmmsFleetProvider implements FleetProvider {
   private readonly tokens: ServiceTokenClient;
   private readonly root: string;
   private readonly cache = new Map<string, { until: number; value: unknown }>();
+  // The last answer VMMS gave for each cached list, kept for when VMMS can't be reached (spec
+  // bms/0026). Only lists use it: a fresh read for an assignment never does.
+  private readonly lastGood = new Map<string, { at: number; value: unknown }>();
+  private readonly servedStale = new Set<string>();
   constructor(
     private readonly prisma: PrismaService,
     private readonly directory: DirectoryClient,
@@ -75,6 +84,11 @@ export class VmmsFleetProvider implements FleetProvider {
     });
   }
   async close() {}
+  // VMMS said a truck or garage changed (spec bms/0025). This replica reads fresh at once; others
+  // still answer from their own copy for up to 30 s.
+  forgetCached() {
+    this.cache.clear();
+  }
   private async ask<T>(path: string, cached = false): Promise<T> {
     const old = this.cache.get(path);
     if (cached && old && old.until > Date.now()) return old.value as T;
@@ -95,22 +109,41 @@ export class VmmsFleetProvider implements FleetProvider {
         if (!res.ok) throw unavailable();
         return (await res.json()) as T;
       });
-      if (cached)
+      if (cached) {
         this.cache.set(path, { until: Date.now() + 30_000, value: result });
+        this.lastGood.set(path, { at: Date.now(), value: result });
+        this.servedStale.delete(path);
+      }
       return result;
     } catch (error) {
       if (error instanceof NotFoundException) throw error;
+      const last = cached ? this.lastGood.get(path) : undefined;
+      if (last) {
+        // VMMS is offline: show the last list. Ask again in 10 s, not on every page load, so a
+        // down VMMS doesn't make each request wait for the 3 s timeout
+        this.servedStale.add(path);
+        this.cache.set(path, { until: Date.now() + STALE_RETRY_MS, value: last.value });
+        return last.value as T;
+      }
       throw unavailable();
     }
   }
+  /** Whether the truck list is VMMS's latest answer, or the last copy while VMMS is offline. */
+  fleetSource(): FleetSource {
+    const vehicles = this.lastGood.get(VEHICLES_PATH);
+    return {
+      offline: this.servedStale.has(VEHICLES_PATH) || this.servedStale.has(GARAGES_PATH),
+      updatedAt: vehicles ? new Date(vehicles.at).toISOString() : null,
+    };
+  }
   async garages() {
     return (
-      await this.ask<{ garages: GarageRecord[] }>("/vmms/fleet/garages", true)
+      await this.ask<{ garages: GarageRecord[] }>(GARAGES_PATH, true)
     ).garages;
   }
   async vehicles(): Promise<VehicleRecord[]> {
     const [answer, profiles, garages] = await Promise.all([
-      this.ask<{ vehicles: FleetVehicle[] }>("/vmms/fleet/vehicles", true),
+      this.ask<{ vehicles: FleetVehicle[] }>(VEHICLES_PATH, true),
       this.prisma.vehicleDispatchProfile.findMany(),
       this.garages(),
     ]);

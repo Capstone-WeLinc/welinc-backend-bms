@@ -15,6 +15,10 @@ export function route(
       public: /^\/integrations\/(welinc|wix)\/bookings$/.test(local),
     };
   }
+  // VMMS's service calls (spec bms/0025). The gateway's check is for people, so it is skipped here:
+  // dispatch checks the service token, its scope and client `vmms` on every route under this prefix.
+  if (/^\/integrations\/vmms\/[^/]/.test(local))
+    return { owner: "dispatch", path: local, public: true };
   if (/^\/public\/tracking(\/|$)/.test(local))
     return { owner: "booking", path: local, public: true };
   if (

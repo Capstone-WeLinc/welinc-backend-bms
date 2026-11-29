@@ -30,6 +30,22 @@ describe("BMS route ownership", () => {
     // The old browser-side feeds are gone
     expect(route("/bms/integrations/welinc/notifications")).toBeNull();
   });
+  it("sends VMMS's service calls to dispatch, which checks their token (spec bms/0025)", () => {
+    expect(route("/bms/integrations/vmms/vehicle-availability")).toEqual({
+      owner: "dispatch",
+      path: "/integrations/vmms/vehicle-availability",
+      public: true,
+    });
+    expect(route("/bms/integrations/vmms/fleet-changes")).toEqual({
+      owner: "dispatch",
+      path: "/integrations/vmms/fleet-changes",
+      public: true,
+    });
+    expect(route("/bms/integrations/vmms")).toBeNull();
+    expect(route("/bms/integrations/vmms/")).toBeNull();
+    expect(route("/bms/integrations/vmmsx/fleet-changes")).toBeNull();
+    expect(route("/bms/integrations/vrms/repair-updates")).toBeNull();
+  });
   it("does not expose auth or internal service routes", () => {
     expect(route("/auth/login")).toBeNull();
     expect(route("/bms/auth/login")).toBeNull();
