@@ -1,7 +1,7 @@
 import { assertSeedAllowed } from './seed-guard.mjs';
 assertSeedAllowed();
 import { readFile } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import pg from "pg";
 const { people } = JSON.parse(
   await readFile(
@@ -11,18 +11,32 @@ const { people } = JSON.parse(
 );
 const drivers = people.filter((p) => p.group === "driver");
 const helpers = people.filter((p) => p.group === "helper");
-if (drivers.length !== 12 || helpers.length !== 20)
-  throw new Error("Crew manifest must contain 12 drivers and 20 helpers");
+// The crew size follows the suite manifest; only an empty crew is an error.
+if (!drivers.length || !helpers.length)
+  throw new Error("Crew manifest must contain at least one driver and one helper");
+// The same LTO style number VRMS works out from the person's fixed id (VRMS spec 0032, AC-10:
+// welinc-backend-vrms/prisma/seeds/drivers.seed.ts), so both systems agree on every reseed.
+function licenceFor(personId) {
+  const h = createHash("sha256").update(`welinc-driver:${personId}`).digest();
+  const letters = "ABCDEFGHJKLMNPRSTUVWZ";
+  const digits = (from, count) =>
+    Array.from({ length: count }, (_, i) => h[from + i] % 10).join("");
+  return `${letters[h[0] % letters.length]}${digits(1, 2)}-${digits(3, 2)}-${digits(5, 6)}`;
+}
 const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
 await db.connect();
 try {
   await db.query("BEGIN");
   // Spec bms/0012: a crew row is only the BMS details of an account; name, email and contact
   // number stay in Auth. Each row is found by its account, so a rerun changes nothing it set before.
-  for (const [i, p] of drivers.entries())
+  // Spec bms/0029: the licence matches the one VRMS shows on its tickets. A licence someone
+  // typed in is kept; only an empty one or an old DEMO- placeholder is filled in.
+  for (const p of drivers)
     await db.query(
-      `INSERT INTO drivers(id,user_id,license_number,updated_at) VALUES($1,$2,$3,now()) ON CONFLICT(user_id) DO NOTHING`,
-      [randomUUID(), p.id, `DEMO-${i + 1}`],
+      `INSERT INTO drivers(id,user_id,license_number,updated_at) VALUES($1,$2,$3,now())
+       ON CONFLICT(user_id) DO UPDATE SET license_number=EXCLUDED.license_number, updated_at=now()
+       WHERE drivers.license_number IS NULL OR drivers.license_number LIKE 'DEMO-%'`,
+      [randomUUID(), p.id, licenceFor(p.id)],
     );
   for (const p of helpers)
     await db.query(
@@ -31,7 +45,7 @@ try {
     );
   await db.query("COMMIT");
   console.log(
-    "Crew seed complete (12 drivers, 20 helpers); existing profiles preserved.",
+    `Crew seed complete (${drivers.length} drivers, ${helpers.length} helpers); existing profiles preserved.`,
   );
 } catch {
   await db.query("ROLLBACK");

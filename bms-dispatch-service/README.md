@@ -23,6 +23,7 @@ belong to Completion.
 Start with the workspace BMS Compose file after the shared stack. Configuration
 comes from the backend root environment. `npm test` checks existing fleet and
 assignment behavior; `npx jest --runInBand` checks auth and the VMMS consumer.
-The repeatable seed links 12 drivers and 20 helpers without replacing edited
-profiles. See [backend setup](../README.md) and the
+The repeatable seed links every driver and helper in the suite manifest
+(`prisma/seeds/people.json`, 24 drivers and 42 helpers today) without replacing
+edited profiles. See [backend setup](../README.md) and the
 [BMS checklist](../../docs/context/bms/integration-checklist.md).
