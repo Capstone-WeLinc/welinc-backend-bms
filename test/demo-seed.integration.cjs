@@ -38,7 +38,7 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
  const {people}=JSON.parse(readFileSync(path.join(root,'bms-dispatch-service/prisma/seeds/people.json'),'utf8'));
  const admin=people.find(p=>p.state==='active'&&p.roles.some(r=>r.system==='BMS'&&r.role==='ADMIN'));
  const vehicle={id:'12345678-1234-4123-a123-123456789abc',plateNumber:'TEST-VMMS-001',make:'Test',model:'Contract truck',year:2026,truckSizeCategory:'10ft. Closed Van',capacity:1000,odometer:10,status:'AVAILABLE',garageId:'22345678-1234-4123-a123-123456789abc',updatedAt:new Date().toISOString()};
- let fleetOnline=false,freshReads=0,tokenRequests=0;
+ let fleetOnline=false,tokenRequests=0;
  const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://fixture');let raw='';for await(const chunk of req)raw+=chunk;
   const send=(status,body)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(body));};
@@ -62,14 +62,14 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
    assert.equal(req.headers.authorization,'Bearer fixture-VMMS');
    if(url.pathname==='/vmms/fleet/vehicles')return send(200,{vehicles:[vehicle]});
    if(url.pathname==='/vmms/fleet/garages')return send(200,{garages:[{id:vehicle.garageId,name:'Contract test garage'}]});
-   freshReads++;return send(200,vehicle);
+   return send(200,vehicle);
   }
   return send(404,{code:'NOT_FOUND'});
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const upstream=`http://127.0.0.1:${server.address().port}`;
  const endpoints={};for(const owner of Object.keys(owners))endpoints[owner]=`http://127.0.0.1:${await freePort()}`;
- const base={...process.env,NODE_ENV:'test',SEED_ALLOW:'',BMS_SEED_MANIFEST:'',BMS_SEED_ANCHOR_DATE:'',DB_POOL_MAX:'2',
+ const base={...process.env,NODE_ENV:'test',SEED_ALLOW:'',BMS_SEED_ANCHOR_DATE:'',DB_POOL_MAX:'2',
   AUTH_CLIENT_ID:'bms',AUTH_CLIENT_PRIVATE_KEY:clientKey,AUTH_ISSUER:upstream+'/auth',AUTH_JWKS_URL:upstream+'/auth/.well-known/jwks.json',AUTH_INTERNAL_URL:upstream,
   VMMS_INTERNAL_URL:upstream,BMS_INTERNAL_SERVICE_KEY:'test-only-internal-key-not-a-real-secret-123',CUSTOMER_TRACKING_SECRET:'test-only-tracking-key-not-a-real-secret-123',
   BOOKING_API_URL:endpoints.booking,DISPATCH_API_URL:endpoints.dispatch,COMPLETION_API_URL:endpoints.completion,
@@ -80,9 +80,8 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
  async function cli(owner,script,args=[],manifest,extra={}){
   return command(process.execPath,[path.resolve(root,owners[owner].folder,script),...args],{cwd:temp,env:{...base,DATABASE_URL:configs[owner].url,...extra},input:manifest===undefined?'':JSON.stringify(manifest)});
  }
- async function phase(owner,action,manifest){const r=await cli(owner,'scripts/seed-demo.mjs',[action],manifest);assert.equal(r.status,0,`${owner}/${action}: ${r.stderr}`);return JSON.parse(r.stdout);}
  async function counts(){const result={};for(const owner of ['booking','dispatch','completion'])result[owner]=(await query(owner,'SELECT COUNT(*)::int n FROM bms_demo_seed_records')).rows[0].n;return result;}
- let manifest,projectionRole;
+ let projectionRole;
  try{
   for(const [owner,settings] of Object.entries(owners)){
    const dbName=`bms_hosting_test_${suffix}_${owner}`;assert.match(dbName,/^bms_hosting_test_[a-z0-9_]+$/);
@@ -113,26 +112,13 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
   }
   assert.equal((await query('dispatch','SELECT count(*)::int n FROM drivers')).rows[0].n,people.filter(p=>p.group==='driver').length);
   assert.equal((await query('dispatch','SELECT count(*)::int n FROM helpers')).rows[0].n,people.filter(p=>p.group==='helper').length);
-  const unavailable=await cli('dispatch','scripts/seed-resources.mjs');assert.notEqual(unavailable.status,0);assert.match(unavailable.stderr,/FLEET_UNAVAILABLE/);
+  // Spec bms/0030: booking plans on the VMMS fleet; without it, no bookings are invented.
+  const unavailable=await cli('booking','scripts/seed-demo.mjs');assert.notEqual(unavailable.status,0);assert.match(unavailable.stderr,/FLEET_UNAVAILABLE/);
   assert.equal((await query('booking','SELECT count(*)::int n FROM bookings')).rows[0].n,0,'fleet preflight must not invent operational fixtures');
   fleetOnline=true;
-  const resources=await cli('dispatch','scripts/seed-resources.mjs');assert.equal(resources.status,0,resources.stderr);
-  manifest=await phase('booking','plan',JSON.parse(resources.stdout));
-  await phase('booking','apply',manifest);await phase('dispatch','apply',manifest);
-  assert.equal((await query('completion','SELECT count(*)::int n FROM work_outcomes')).rows[0].n,0,'simulate interruption before completion phase');
-  // Resume all phases: completed owners do not duplicate their work.
-  for(const owner of ['booking','dispatch','completion'])await phase(owner,'apply',manifest);
-  const initial=await counts();
-  for(const owner of ['booking','dispatch','completion'])await phase(owner,'apply',manifest);
-  assert.deepEqual(await counts(),initial);
-  console.log('Verified repeatable owner seed phases and interrupted-run recovery.');
-  const {scenarios,seedId}=await import('../scripts/demo-common.mjs');
-  const planned=scenarios(manifest.anchor),completed=planned.filter(r=>r.state==='completed');
-  assert.equal((await query('booking','SELECT count(*)::int n FROM bookings')).rows[0].n,150);
-  assert.equal((await query('completion',"SELECT count(*)::int n FROM work_outcomes WHERE status='COMPLETED'")).rows[0].n,completed.length);
-  assert(freshReads>0);assert(tokenRequests>0);
+  // Dispatch and completion read bookings and trips from the running APIs, as the staging jobs do.
   for(const [owner,settings] of Object.entries(owners)){
-   const folder=path.resolve(root,settings.folder),entry=owner==='analytics'?'dist/src/main.js':'dist/src/main.js';
+   const folder=path.resolve(root,settings.folder),entry='dist/src/main.js';
    const child=spawn(process.execPath,[path.join(folder,entry)],{cwd:temp,env:{...base,DATABASE_URL:configs[owner].url,PORT:new URL(endpoints[owner]).port,AUTH_CLIENT_ID:owner==='analytics'?'bms-analytics':'bms',AUTH_CLIENT_PRIVATE_KEY:owner==='analytics'?analyticsKey:clientKey},stdio:['ignore','pipe','pipe']});
    let output='';child.stdout.on('data',d=>output+=d);child.stderr.on('data',d=>output+=d);apps.push(child);
    let ready=false;const deadline=Date.now()+90000;
@@ -140,16 +126,32 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
    assert(ready,`${owner} did not become ready (exit ${child.exitCode}): ${output.slice(-1500)}`);
    console.log('Started real '+owner+' API; database readiness passed.');
   }
+  const demo=async(owner)=>{const r=await cli(owner,'scripts/seed-demo.mjs');assert.equal(r.status,0,`${owner} demo: ${r.stderr}`);};
+  await demo('booking');await demo('dispatch');
+  assert.equal((await query('completion','SELECT count(*)::int n FROM work_outcomes')).rows[0].n,0,'simulate interruption before completion');
+  await demo('completion');
+  const initial=await counts();
+  for(const owner of ['booking','dispatch','completion'])await demo(owner);
+  assert.deepEqual(await counts(),initial);
+  console.log('Verified repeatable owner seeds and interrupted-run recovery.');
+  const {seedId,paymentFor}=await import('../scripts/demo-common.mjs');
+  const planned=(await query('booking','SELECT manifest FROM bms_demo_seed_runs WHERE dataset_key=$1',['bms-demo-v2'])).rows[0].manifest.bookings;
+  const completed=planned.filter(r=>r.state==='completed');
+  assert(planned.length>200,'a year on one truck');
+  assert.equal((await query('booking','SELECT count(*)::int n FROM bookings')).rows[0].n,planned.length);
+  assert.equal((await query('completion',"SELECT count(*)::int n FROM work_outcomes WHERE status='COMPLETED'")).rows[0].n,completed.length);
+  assert(tokenRequests>0);
   const token=await signAccess(upstreamSigner,{iss:base.AUTH_ISSUER,sub:admin.id,email:admin.email,roles:[{system:'BMS',role:'ADMIN'}],sid:randomUUID(),jti:randomUUID(),client_id:'bms'});
   const storage=await cli('analytics','test/storage-contract.cjs');assert.equal(storage.status,0,storage.stderr+' '+storage.stdout);
   const reportResponse=await fetch(endpoints.analytics+`/reports/operational?from=${planned[0].date}&to=${planned.at(-1).date}`,{headers:{authorization:`Bearer ${token}`}});
   const report=await reportResponse.json();assert.equal(reportResponse.status,200,JSON.stringify(report));
   assert.equal(report.totals.bookings,planned.filter(r=>r.state!=='cancelled').length);assert.equal(report.totals.completed,completed.length);
-  const unassigned=planned.find(r=>r.state==='unassigned'),allocation=Object.values(manifest.allocations)[0];
-  const ops=people.find(p=>p.id===manifest.actors.ops);
+  const unassigned=planned.find(r=>r.state==='unassigned');
+  const allocation=(await query('dispatch','SELECT driver_id,helper_ids,garage FROM dispatch_assignments LIMIT 1')).rows[0];
+  const ops=people.find(p=>p.state==='active'&&p.roles.some(r=>r.system==='BMS'&&r.role==='OPERATIONS'));
   const opsToken=await signAccess(upstreamSigner,{iss:base.AUTH_ISSUER,sub:ops.id,email:ops.email,roles:[{system:'BMS',role:'OPERATIONS'}],sid:randomUUID(),jti:randomUUID(),client_id:'bms'});
   vehicle.status='UNDER_MAINTENANCE';
-  const denied=await fetch(endpoints.dispatch+`/scheduling/${unassigned.id}/assign`,{method:'PUT',headers:{authorization:`Bearer ${opsToken}`,'content-type':'application/json'},body:JSON.stringify({vehicleId:vehicle.id,driverId:allocation.driverId,helperIds:allocation.helperIds,dispatchTime:'08:00',garage:allocation.garage,deliveryType:'Inhouse'})});
+  const denied=await fetch(endpoints.dispatch+`/scheduling/${unassigned.id}/assign`,{method:'PUT',headers:{authorization:`Bearer ${opsToken}`,'content-type':'application/json'},body:JSON.stringify({vehicleId:vehicle.id,driverId:allocation.driver_id,helperIds:allocation.helper_ids,dispatchTime:'08:00',garage:allocation.garage,deliveryType:'Inhouse'})});
   const denial=await denied.json();assert.equal(denied.status,409,JSON.stringify(denial));assert.equal(denial.code,'VEHICLE_UNAVAILABLE');vehicle.status='AVAILABLE';
   projectionRole=`bms_projection_test_${suffix}`;assert.match(projectionRole,/^bms_projection_test_[a-z0-9]+$/);
   await query('analytics',`CREATE ROLE ${projectionRole} LOGIN PASSWORD 'test-only-password' NOSUPERUSER NOCREATEDB NOCREATEROLE`);
@@ -165,24 +167,22 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
   );
   await projection({ DATABASE_URL: restricted });
   await projection({ ANALYTICS_READ_MODEL_DATABASE_URL: restricted });
-  assert.equal((await query('analytics','SELECT count(*)::int n FROM bookings')).rows[0].n,150);
-  assert.equal((await query('analytics','SELECT count(*)::int n FROM bms_projection_rows')).rows[0].n,150);
-  const expectedPaid=completed.reduce((sum,r)=>sum+(r.payment==='partial'?r.amount/2:r.payment==='paid'?r.amount:r.payment==='refunded'?r.amount*0.75:0),0);
+  assert.equal((await query('analytics','SELECT count(*)::int n FROM bookings')).rows[0].n,planned.length);
+  assert.equal((await query('analytics','SELECT count(*)::int n FROM bms_projection_rows')).rows[0].n,planned.length);
+  const rows=(await query('booking',`SELECT id, amount, payment_hold AS "paymentHold", version FROM bookings WHERE status='Completed'`)).rows;
+  const expectedPaid=rows.reduce((sum,r)=>{const amount=Number(r.amount),payment=paymentFor(r);return sum+(payment==='partial'?Math.round(amount/2):payment==='paid'?amount:payment==='refunded'?amount-Math.round(amount/4):0);},0);
   assert.equal(Number((await query('analytics','SELECT sum(amount_paid) n FROM bookings')).rows[0].n),expectedPaid);
   for(const owner of Object.keys(owners))assert((await query(owner,'SELECT count(*)::int n FROM pg_stat_activity WHERE datname=current_database()')).rows[0].n<=3,'runtime pool plus the test inspector stays bounded');
-  const changed=planned.find(r=>r.payment==='partial'&&r.state==='completed');
+  // Edits and deletions win over a rerun.
+  const changed=rows.find(r=>paymentFor(r)==='paid');
   await query('booking',"UPDATE bookings SET client='Edited demo customer' WHERE id=$1",[changed.id]);
-  await query('completion','UPDATE collections SET amount=amount+25 WHERE id=$1',[seedId('collection',changed.index)]);
-  const exclusions=new Set();for(const owner of ['booking','dispatch','completion'])for(const id of await phase(owner,'inspect'))exclusions.add(id);
-  assert(exclusions.has(changed.id));const edited={...manifest,excludedBookingIds:[...exclusions]};
-  for(const owner of ['booking','dispatch','completion'])await phase(owner,'apply',edited);
+  await query('completion','UPDATE collections SET amount=amount+25 WHERE id=$1',[seedId('collection',changed.id)]);
+  const deleted=planned.find(r=>r.state==='unassigned');await query('booking','DELETE FROM bookings WHERE id=$1',[deleted.id]);
+  for(const owner of ['booking','dispatch','completion'])await demo(owner);
   assert.equal((await query('booking','SELECT client FROM bookings WHERE id=$1',[changed.id])).rows[0].client,'Edited demo customer');
-  assert.equal(Number((await query('completion','SELECT amount FROM collections WHERE id=$1',[seedId('collection',changed.index)])).rows[0].amount),changed.amount/2+25);
-  const unavailableRow=planned.find(r=>r.state==='unassigned');await query('booking','DELETE FROM bookings WHERE id=$1',[unavailableRow.id]);
-  const removed=await phase('booking','inspect');assert(removed.includes(unavailableRow.id));
-  await phase('booking','apply',{...edited,excludedBookingIds:[...new Set([...exclusions,...removed])]});
-  assert.equal((await query('booking','SELECT count(*)::int n FROM bookings WHERE id=$1',[unavailableRow.id])).rows[0].n,0,'manual deletion is preserved');
-  console.log('Verified 150 demo scenarios, restart/resume, edit/deletion preservation, real owned APIs/reports, restricted-role projection and connection budgets.');
+  assert.equal(Number((await query('completion','SELECT amount FROM collections WHERE id=$1',[seedId('collection',changed.id)])).rows[0].amount),Number(changed.amount)+25);
+  assert.equal((await query('booking','SELECT count(*)::int n FROM bookings WHERE id=$1',[deleted.id])).rows[0].n,0,'manual deletion is preserved');
+  console.log(`Verified ${planned.length} demo bookings, restart/resume, edit/deletion preservation, real owned APIs/reports, restricted-role projection and connection budgets.`);
  }finally{
   for(const child of apps)child.kill('SIGTERM');await pause(500);
   const closeServer=new Promise(resolve=>server.close(resolve));server.closeAllConnections();await closeServer;
