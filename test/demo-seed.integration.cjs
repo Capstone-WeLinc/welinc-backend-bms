@@ -111,8 +111,8 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
    const result=await cli(owner,script);assert.equal(result.status,0,result.stderr);
    const blocked=await cli(owner,script,[],undefined,{NODE_ENV:'production',SEED_ALLOW:''});assert.notEqual(blocked.status,0,'production baseline seed must refuse');
   }
-  assert.equal((await query('dispatch','SELECT count(*)::int n FROM drivers')).rows[0].n,12);
-  assert.equal((await query('dispatch','SELECT count(*)::int n FROM helpers')).rows[0].n,20);
+  assert.equal((await query('dispatch','SELECT count(*)::int n FROM drivers')).rows[0].n,people.filter(p=>p.group==='driver').length);
+  assert.equal((await query('dispatch','SELECT count(*)::int n FROM helpers')).rows[0].n,people.filter(p=>p.group==='helper').length);
   const unavailable=await cli('dispatch','scripts/seed-resources.mjs');assert.notEqual(unavailable.status,0);assert.match(unavailable.stderr,/FLEET_UNAVAILABLE/);
   assert.equal((await query('booking','SELECT count(*)::int n FROM bookings')).rows[0].n,0,'fleet preflight must not invent operational fixtures');
   fleetOnline=true;
