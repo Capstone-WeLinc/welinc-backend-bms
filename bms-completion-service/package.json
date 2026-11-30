@@ -9,8 +9,8 @@
     "typecheck": "tsc --noEmit",
     "postinstall": "prisma generate",
     "test:auth": "jest --runInBand --testPathPatterns=\"auth|session\"",
-    "seed": "node prisma/seed.mjs",
-    "seed:demo": "node scripts/seed-demo.mjs apply",
+    "seed": "node prisma/seed.mjs && node scripts/seed-demo.mjs",
+    "seed:demo": "node scripts/seed-demo.mjs",
     "test": "jest --runInBand"
   },
   "dependencies": {
