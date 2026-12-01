@@ -34,6 +34,11 @@ export class BookingController {
   @BmsRoles('ADMIN', 'OPERATIONS', 'CUSTOMER_SUPPORT')
   list() { return this.bookings.list(); }
 
+  // Spec bms/0033: before `:id`, so "dashboard" is never read as a booking id
+  @Get('dashboard')
+  @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
+  dashboard() { return this.bookings.dashboard(); }
+
   @Get(':id')
   @BmsRoles('ADMIN', 'OPERATIONS', 'CUSTOMER_SUPPORT')
   get(@Param('id') id: string) { return this.bookings.get(id); }

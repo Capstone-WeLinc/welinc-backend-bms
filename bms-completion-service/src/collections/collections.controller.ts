@@ -50,6 +50,10 @@ export class CollectionsController {
     return this.collections.sales(submittedOnly === 'true', completedOnly === 'true');
   }
 
+  /** Spec bms/0033: the Admin dashboard's daily and monthly revenue. */
+  @Get('daily-sales/revenue') @BmsRoles('ADMIN')
+  revenue() { return this.collections.revenue(); }
+
   @Get('daily-sales/summary') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
   summary(@Query('date') date?: string, @Query('completedOnly') completedOnly?: string) {
     return this.collections.summary(date, completedOnly === 'true');

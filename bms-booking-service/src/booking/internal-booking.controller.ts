@@ -28,6 +28,13 @@ export class InternalBookingController {
     return this.bookings.byIds(body?.ids);
   }
 
+  /** Spec bms/0033: bookings by status within a date range (the scheduling dashboard). */
+  @Post('search')
+  search(@Body() body: { statuses?: unknown; dateFrom?: unknown; dateTo?: unknown }, @Headers('x-bms-service-key') key: string) {
+    authenticate(key);
+    return this.bookings.search(body);
+  }
+
   @Post('route')
   async route(@Body() body: { pickupAddress?: string; deliveryAddress?: string }, @Headers('x-bms-service-key') key: string) {
     authenticate(key);

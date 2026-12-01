@@ -6,6 +6,7 @@ import { CustomerNotificationService, type AssignedTeam } from './customer-notif
 import { CreateBookingDto, UpdateBookingDto } from './booking.dto';
 import { verifyTrackingToken } from './tracking-token';
 import { nextBookingNumber } from './booking-number';
+import { bookingDashboard, searchBookings } from './booking-dashboard';
 import { NotificationsService } from '../notifications/notifications.service';
 import { cancelledNotices, newBookingNotices, rescheduledNotices } from '../notifications/booking-notices';
 
@@ -65,6 +66,12 @@ export class BookingService {
   ) {}
 
   list() { return this.prisma.booking.findMany({ orderBy: { createdAt: 'desc' } }); }
+
+  /** Spec bms/0033: the Admin and CS dashboards' booking figures, counted in the database. */
+  dashboard() { return bookingDashboard(this.prisma); }
+
+  /** Spec bms/0033: bookings by status within a date range, for another BMS service. */
+  search(input: { statuses?: unknown; dateFrom?: unknown; dateTo?: unknown }) { return searchBookings(this.prisma, input); }
 
   /** Only the bookings another BMS service shows (spec bms/0032), never the whole table. */
   byIds(ids: unknown) {

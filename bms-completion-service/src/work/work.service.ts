@@ -102,6 +102,30 @@ export class WorkService {
     ).map((item) => this.format(item)));
   }
 
+  /**
+   * Spec bms/0033: the post-service figures the Admin and CS dashboards show, without loading every
+   * booking. Only work not yet finalized can be "to verify" or an open issue, so only those outcomes
+   * are read, then checked the way the post-service list checks them (details recorded, ready in
+   * dispatch, booking not cancelled). The statuses follow the page's `getCustomerServiceStatus`.
+   */
+  async dashboard() {
+    const open = (await this.prisma.workOutcome.findMany({
+      where: { status: 'COMPLETED', arrivalTime: { not: null }, postServiceStatus: { not: 'Finalized' } },
+      select: { bookingUuid: true, arrivalTime: true, issueReported: true, issueDetails: true, postServiceStatus: true },
+    })).filter((work) => work.arrivalTime?.trim() && (!work.issueReported || work.issueDetails?.trim()));
+    if (!open.length) return { toVerify: 0, issues: 0 };
+    const ids = open.map((work) => work.bookingUuid);
+    const [readyUuids, bookings] = await Promise.all([this.dispatch.postServiceReadyBookingUuids(ids), this.bookings.byIds(ids)]);
+    const ready = new Set(readyUuids);
+    const bookingById = new Map(bookings.map((booking) => [booking.id, booking]));
+    const shown = open.filter((work) => ready.has(work.bookingUuid) && bookingById.has(work.bookingUuid) && !this.isCancelled(bookingById.get(work.bookingUuid)!));
+    return {
+      issues: shown.filter((work) => work.issueReported).length,
+      toVerify: shown.filter((work) => !work.issueReported && bookingById.get(work.bookingUuid)!.status !== 'Completed'
+        && (work.postServiceStatus || 'Pending Review') === 'Pending Review').length,
+    };
+  }
+
   async get(id: string) {
     const booking = await this.bookings.resolve(id);
     this.ensureNotCancelled(booking);

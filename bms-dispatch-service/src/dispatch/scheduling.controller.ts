@@ -12,6 +12,10 @@ export class SchedulingController {
   @Get()
   list() { return this.dispatch.schedules(); }
 
+  // Spec bms/0033: before `:id`, so "dashboard" is never read as a booking id
+  @Get('dashboard')
+  dashboard() { return this.dispatch.schedulingDashboard(); }
+
   @Get(':id')
   get(@Param('id') id: string) { return this.dispatch.schedule(id); }
 
