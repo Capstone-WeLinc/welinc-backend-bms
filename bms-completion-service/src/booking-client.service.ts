@@ -28,6 +28,13 @@ export class BookingClient {
   }
 
   list() { return this.request<BookingRecord[]>('/internal/booking'); }
+  /** Spec bms/0033: only these bookings, in batches the booking service accepts. */
+  async byIds(ids: string[]): Promise<BookingRecord[]> {
+    const unique = [...new Set(ids)];
+    const batches: string[][] = [];
+    for (let start = 0; start < unique.length; start += 500) batches.push(unique.slice(start, start + 500));
+    return (await Promise.all(batches.map((batch) => this.request<BookingRecord[]>('/internal/booking/by-ids', 'POST', { ids: batch })))).flat();
+  }
   get(id: string) { return this.request<BookingRecord>(`/internal/booking/${encodeURIComponent(id)}`); }
   async resolve(idOrAlias: string) {
     if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrAlias)) return this.get(idOrAlias);

@@ -4,12 +4,17 @@ export type DispatchSnapshot = { garage: string; deliveryType: string; plateNumb
 
 @Injectable()
 export class DispatchClient {
-  async postServiceReadyBookingUuids(): Promise<string[]> {
+  /** `only` asks about just those bookings (spec bms/0033), so the whole history isn't sent back. */
+  async postServiceReadyBookingUuids(only?: string[]): Promise<string[]> {
+    if (only && !only.length) return [];
     const key = process.env.BMS_INTERNAL_SERVICE_KEY;
     if (!key || key.length < 32) throw new ServiceUnavailableException('Internal service identity is not configured');
     const root = process.env.DISPATCH_API_URL || 'http://127.0.0.1:3022';
     try {
-      const response = await fetch(new URL('/internal/dispatch/post-service-ready', root), {
+      const response = await fetch(new URL('/internal/dispatch/post-service-ready', root), only ? {
+        method: 'POST', headers: { 'x-bms-service-key': key, 'content-type': 'application/json' },
+        body: JSON.stringify({ bookingUuids: only }), signal: AbortSignal.timeout(8000),
+      } : {
         headers: { 'x-bms-service-key': key }, signal: AbortSignal.timeout(8000),
       });
       if (!response.ok) throw new Error('Dispatch readiness unavailable');

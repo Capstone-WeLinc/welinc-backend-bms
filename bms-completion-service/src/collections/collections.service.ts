@@ -675,6 +675,35 @@ export class CollectionsService {
     };
   }
 
+  /**
+   * Spec bms/0033: the Admin dashboard's daily and monthly revenue, summed from this month's rows
+   * only. Same rows as the sales list (verified collections, and refunds of verified collections,
+   * on their own business date), leaving out cancelled bookings as the dashboard did.
+   */
+  async revenue(now = new Date()) {
+    const today = manilaDate(now);
+    const month = { gte: `${today.slice(0, 7)}-01`, lte: `${today.slice(0, 7)}-31` };
+    const [collections, refunds] = await Promise.all([
+      this.prisma.collection.findMany({ where: { status: 'VERIFIED', businessDate: month }, select: { id: true, bookingUuid: true, businessDate: true, amount: true } }),
+      this.prisma.refund.findMany({ where: { projectionState: 'SYNCED', businessDate: month }, select: { collectionId: true, businessDate: true, amount: true } }),
+    ]);
+    // A refund's collection can be from an earlier month; it still has to be verified
+    const originals = refunds.length ? await this.prisma.collection.findMany({
+      where: { id: { in: [...new Set(refunds.map((item) => item.collectionId))] }, status: 'VERIFIED' }, select: { id: true, bookingUuid: true },
+    }) : [];
+    const bookingOf = new Map(originals.map((item) => [item.id, item.bookingUuid]));
+    const rows = [
+      ...collections.map((item) => ({ date: item.businessDate, bookingUuid: item.bookingUuid, value: cents(item.amount) })),
+      ...refunds.filter((item) => bookingOf.has(item.collectionId))
+        .map((item) => ({ date: item.businessDate, bookingUuid: bookingOf.get(item.collectionId)!, value: -cents(item.amount) })),
+    ];
+    const live = new Set((await this.bookings.byIds(rows.map((row) => row.bookingUuid)))
+      .filter((booking) => booking.status !== 'Cancelled').map((booking) => booking.id));
+    const total = (match: (date: string) => boolean) =>
+      rows.filter((row) => live.has(row.bookingUuid) && match(row.date)).reduce((sum, row) => sum + row.value, 0) / 100;
+    return { date: today, today: total((date) => date === today), month: total(() => true) };
+  }
+
   async summary(date = manilaDate(new Date()), completedOnly = false) {
     const rows = (await this.sales(false, completedOnly)).filter((item) => item.date === date);
     const sum = (field: 'cashPayment' | 'bdoPayment' | 'gcashPayment' | 'xenditPayment' | 'totalDailySales') =>

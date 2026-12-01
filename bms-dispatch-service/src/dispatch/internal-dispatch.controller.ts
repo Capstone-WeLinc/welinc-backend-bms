@@ -1,4 +1,4 @@
-import { ConflictException, Controller, Get, Headers, Param, Post, Body, Query, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Controller, Get, Headers, Param, Post, Body, Query, UnauthorizedException } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma.service';
 import { DispatchService } from './dispatch.service';
@@ -47,6 +47,16 @@ export class InternalDispatchController {
   async postServiceReady(@Headers('x-bms-service-key') key: string) {
     this.authenticate(key);
     return { bookingUuids: await this.dispatch.postServiceReadyBookingUuids() };
+  }
+  /** Spec bms/0033: the same check for only these bookings (up to 1000). */
+  @Post('post-service-ready')
+  async postServiceReadyFor(@Body() body: { bookingUuids?: unknown }, @Headers('x-bms-service-key') key: string) {
+    this.authenticate(key);
+    const ids = body?.bookingUuids;
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))) {
+      throw new BadRequestException('bookingUuids must be up to 1000 booking UUIDs');
+    }
+    return { bookingUuids: ids.length ? await this.dispatch.postServiceReadyBookingUuids(ids as string[]) : [] };
   }
   @Get('booking-state/:bookingUuid')
   async bookingState(@Param('bookingUuid') bookingUuid: string, @Headers('x-bms-service-key') key: string) {

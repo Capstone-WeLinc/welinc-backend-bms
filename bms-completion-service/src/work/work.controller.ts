@@ -20,6 +20,8 @@ export class WorkController {
 
   @Get() @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS') list() { return this.work.list(); }
   @Get('pending') @BmsRoles('ADMIN') pending() { return this.work.pending(); }
+  // Spec bms/0033: the dashboards' counts; declared before `:id`
+  @Get('dashboard') dashboard() { return this.work.dashboard(); }
   @Get(':id') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS') get(@Param('id') id: string) { return this.work.get(id); }
   @Post(':id/retry') @BmsRoles('ADMIN') retry(@Param('id') id: string, @Req() request: ActorRequest) {
     return this.work.retry(id, request.bmsIdentity!.sub!);

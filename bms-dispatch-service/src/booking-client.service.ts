@@ -40,6 +40,10 @@ export class BookingClient {
   }
 
   list() { return this.request<BookingRecord[]>('/internal/booking'); }
+  /** Spec bms/0033: bookings by status within a service date range (a range end is required). */
+  search(input: { statuses: string[]; dateFrom?: string; dateTo: string }) {
+    return this.request<BookingRecord[]>('/internal/booking/search', 'POST', input);
+  }
   /** Spec bms/0032: only these bookings, in batches the booking service accepts. */
   async byIds(ids: string[]): Promise<BookingRecord[]> {
     const unique = [...new Set(ids)];
