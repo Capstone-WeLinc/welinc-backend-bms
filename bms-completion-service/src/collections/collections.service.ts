@@ -64,18 +64,19 @@ export class CollectionsService {
       .map((item) => item.bookingUuid));
   }
 
+  /** Spec bms/0039: money is collected only for a record Customer Service finalized. Returns its add-on total. */
   private async ensureCollectionReady(bookingUuid: string) {
     const [work, readyBookingUuids] = await Promise.all([
       this.prisma.workOutcome.findUnique({
         where: { bookingUuid },
-        select: { status: true, arrivalTime: true, issueReported: true, issueDetails: true },
+        select: { status: true, finalized: true, addOnTotal: true },
       }),
       this.dispatch.postServiceReadyBookingUuids(),
     ]);
-    if (!work || work.status !== 'COMPLETED' || !work.arrivalTime?.trim() ||
-      work.issueReported && !work.issueDetails?.trim() || !readyBookingUuids.includes(bookingUuid)) {
-      throw new ConflictException('Complete and verify the required Post-Service details before recording a collection');
+    if (!work || work.status !== 'COMPLETED' || !work.finalized || !readyBookingUuids.includes(bookingUuid)) {
+      throw new ConflictException('Finalize the Post-Service record before recording a collection');
     }
+    return cents(work.addOnTotal);
   }
 
   async create(input: Record<string, unknown>, actor: string) {
@@ -91,7 +92,9 @@ export class CollectionsService {
     }
     const booking = await this.bookings.resolve(String(input.bookingId ?? ''));
     if (booking.status === 'Cancelled') throw new ConflictException('Cancelled booking requires payment review');
-    await this.ensureCollectionReady(booking.id);
+    const addOnCents = await this.ensureCollectionReady(booking.id);
+    // The client owes the booking amount plus the add-ons recorded after the trip (spec bms/0039).
+    const dueCents = booking.amount === null ? null : cents(booking.amount) + addOnCents;
     const collectedAt = input.collectedAt ? new Date(String(input.collectedAt)) : new Date();
     if (!Number.isFinite(collectedAt.getTime()) || collectedAt.getTime() > Date.now() + 300000) throw new BadRequestException('Invalid collectedAt');
     const method = String(input.method ?? '');
@@ -113,8 +116,8 @@ export class CollectionsService {
         });
         // A refund closes that money; it is not owed again, so refunds don't reopen the balance.
         const outstandingCents = active.reduce((sum, item) => sum + cents(item.amount), 0) + downpaymentCents(booking);
-        if (booking.amount !== null && outstandingCents + cents(value) > cents(booking.amount)) {
-          throw new ConflictException(outstandingCents >= cents(booking.amount)
+        if (dueCents !== null && outstandingCents + cents(value) > dueCents) {
+          throw new ConflictException(outstandingCents >= dueCents
             ? 'Booking is already fully paid'
             : 'Collection exceeds the remaining booking balance');
         }
@@ -137,29 +140,32 @@ export class CollectionsService {
     }
   }
 
+  /**
+   * Bookings with money still to collect. Spec bms/0039: only once Customer Service finalized the
+   * Post-Service record, and the amount owed includes the record's add-ons.
+   */
   async eligibleBookings() {
-    const [bookings, verified, completedWork, readyBookingUuids] = await Promise.all([
+    const [bookings, verified, finalizedWork, readyBookingUuids] = await Promise.all([
       this.bookings.list(),
       this.prisma.collection.findMany({ where: { status: 'VERIFIED' } }),
       this.prisma.workOutcome.findMany({
-        where: { status: 'COMPLETED', arrivalTime: { not: null } },
-        select: { bookingUuid: true, issueReported: true, issueDetails: true },
+        where: { status: 'COMPLETED', finalized: true },
+        select: { bookingUuid: true, addOnTotal: true },
       }),
       this.dispatch.postServiceReadyBookingUuids(),
     ]);
     const dispatchReady = new Set(readyBookingUuids);
-    const postServiceComplete = new Set(completedWork
-      .filter((work) => !work.issueReported || Boolean(work.issueDetails?.trim()))
-      .map((work) => work.bookingUuid));
+    const addOnCents = new Map(finalizedWork.map((work) => [work.bookingUuid, cents(work.addOnTotal)]));
     // Collected money counts as paid even if part of it was later refunded: a refund closes that
     // amount, so a refunded booking does not come back to Daily Sales as "still to collect".
     const paidByBooking = new Map<string, number>();
     for (const collection of verified) {
       paidByBooking.set(collection.bookingUuid, (paidByBooking.get(collection.bookingUuid) ?? 0) + cents(collection.amount));
     }
-    return bookings.filter((booking) => booking.status !== 'Cancelled' &&
-      dispatchReady.has(booking.id) && postServiceComplete.has(booking.id) &&
-      (booking.amount === null || (paidByBooking.get(booking.id) ?? 0) + downpaymentCents(booking) < cents(booking.amount)));
+    return bookings
+      .filter((booking) => booking.status !== 'Cancelled' && dispatchReady.has(booking.id) && addOnCents.has(booking.id) &&
+        (booking.amount === null || (paidByBooking.get(booking.id) ?? 0) + downpaymentCents(booking) < cents(booking.amount) + addOnCents.get(booking.id)!))
+      .map((booking) => ({ ...booking, addOnTotal: (addOnCents.get(booking.id) ?? 0) / 100 }));
   }
 
   /**
@@ -178,7 +184,7 @@ export class CollectionsService {
     const reportedMethod = new Map(work.map((item) => [item.bookingUuid, item.reportedPaymentMethod]));
     const awaitingApproval = new Set(active.filter((item) => item.status !== 'VERIFIED').map((item) => item.bookingUuid));
     const completedOn = new Map(work.map((item) => [item.bookingUuid, manilaDate(item.finalizedAt ?? item.updatedAt)]));
-    // A record belongs to the CS user who verified its Post-Service; older records without one are shared.
+    // A record belongs to the CS user who finalized its Post-Service (spec bms/0039); older records without one are shared.
     const verifiedBy = new Map(work.map((item) => [item.bookingUuid, item.finalizedBy]));
     return eligible
       .filter((booking) => booking.amount !== null && !awaitingApproval.has(booking.id) &&
@@ -191,7 +197,7 @@ export class CollectionsService {
           bookingUuid: booking.id, bookingId: booking.bookingId, bookingNo: booking.bookingNo,
           clientName: booking.client, service: booking.service,
           completedOn: completedOn.get(booking.id) ?? booking.date,
-          amount: (cents(booking.amount!) - downpaymentCents(booking) - collected) / 100,
+          amount: (cents(booking.amount!) + cents(booking.addOnTotal) - downpaymentCents(booking) - collected) / 100,
           method: reportedDraftMethod(reportedMethod.get(booking.id)) ?? suggestedMethod(booking.requestedPaymentMethod),
           reference: booking.bookingNo,
         };

@@ -51,6 +51,8 @@ export class BookingClient {
     const rows = (await Promise.all(batches.map((batch) => this.request<BookingSummary[]>('/internal/booking/summaries', 'POST', { ids: batch })))).flat();
     return rows.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   }
+  /** Spec bms/0039: the protective materials catalog's active items and prices, for post-service add-ons. */
+  protectiveMaterials() { return this.request<{ name: string; price: number }[]>('/internal/booking/protective-materials'); }
   command(id: string, body: Record<string, unknown>) {
     return this.request<{ applied: boolean; duplicate: boolean; version: number; status: string }>(
       `/internal/booking/${encodeURIComponent(id)}/commands`, 'POST', body);

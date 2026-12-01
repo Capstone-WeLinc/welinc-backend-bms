@@ -16,13 +16,12 @@ export const AUDIT_RULES: AuditRule[] = [
     },
   },
   { method: 'POST', pattern: new RegExp(`^/post-service/${ID}/retry$`), label: (ctx) => withRef('Retried post-service confirmation', bookingRef(ctx)) },
+  // Spec bms/0039: finalizing is its own route, Customer Service only
+  { method: 'POST', pattern: new RegExp(`^/post-service/${ID}/finalize$`), label: (ctx) => withRef('Finalized post-service', bookingRef(ctx)) },
   {
     method: 'PUT', pattern: new RegExp(`^/post-service/${ID}$`), label: (ctx) => {
-      const status = asText(ctx.result.postServiceStatus) ?? asText(ctx.body.postServiceStatus);
-      const label = ctx.body.issueReported === true || status === 'Issue Reported' ? 'Reported issue on post-service'
-        : status === 'Finalized' ? 'Finalized post-service'
-          : status === 'Completed' || ctx.body.status === 'Completed' ? 'Completed post-service'
-            : 'Updated post-service details';
+      // A web save never finalizes (spec bms/0039); it only edits the record, with or without an issue
+      const label = ctx.body.issueReported === true ? 'Reported issue on post-service' : 'Updated post-service details';
       return withRef(label, bookingRef(ctx));
     },
   },

@@ -56,6 +56,13 @@ export class InternalBookingController {
     return this.bookings.summaries(body?.ids);
   }
 
+  /** Spec bms/0039: the protective materials catalog (active items), for pricing post-service add-ons. Before `:id`. */
+  @Get('protective-materials')
+  protectiveMaterials(@Headers('x-bms-service-key') key: string) {
+    authenticate(key);
+    return this.bookings.protectiveMaterials();
+  }
+
   /** Spec bms/0038: one booking by its alias. */
   @Get('alias/:bookingId')
   byAlias(@Param('bookingId') bookingId: string, @Headers('x-bms-service-key') key: string) {

@@ -9,26 +9,26 @@ const bookingClient = (statuses: Record<number, string>) => ({
 });
 
 describe('post-service dashboard', () => {
-  const outcome = (n: number, extra = {}) => ({ bookingUuid: uuid(n), arrivalTime: '10:00', issueReported: false, issueDetails: null, postServiceStatus: 'Pending Review', ...extra });
+  const outcome = (n: number, extra = {}) => ({ bookingUuid: uuid(n), arrivalTime: '10:00', issueReported: false, issueDetails: null, ...extra });
 
+  // Spec bms/0039: open means not finalized by Customer Service; the database query already leaves finalized work out.
   it('counts open issues and work to verify from work not yet finalized', async () => {
     const findMany = jest.fn(async () => [
       outcome(1),                                                   // to verify
       outcome(2, { issueReported: true, issueDetails: 'Dent' }),    // open issue
       outcome(3, { issueReported: true, issueDetails: '' }),        // issue without details: not on the list yet
-      outcome(4),                                                   // booking already Completed: not "to verify"
+      outcome(4),                                                   // submitted by the driver (booking Completed): to verify
       outcome(5),                                                   // cancelled booking
       outcome(6),                                                   // not ready in dispatch
       outcome(7, { arrivalTime: ' ' }),                             // no arrival time recorded
-      outcome(8, { postServiceStatus: 'Completed' }),               // another status
     ]);
-    const bookings = bookingClient({ 1: 'Assigned', 2: 'Assigned', 3: 'Assigned', 4: 'Completed', 5: 'Cancelled', 6: 'Assigned', 7: 'Assigned', 8: 'Assigned' });
+    const bookings = bookingClient({ 1: 'Assigned', 2: 'Assigned', 3: 'Assigned', 4: 'Completed', 5: 'Cancelled', 6: 'Assigned', 7: 'Assigned' });
     const dispatch = { postServiceReadyBookingUuids: jest.fn(async (ids: string[]) => ids.filter((id) => id !== uuid(6))) };
     const work = new WorkService({ workOutcome: { findMany } } as never, bookings as never, dispatch as never);
-    await expect(work.dashboard()).resolves.toEqual({ issues: 1, toVerify: 1 });
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: 'COMPLETED', arrivalTime: { not: null }, postServiceStatus: { not: 'Finalized' } } }));
+    await expect(work.dashboard()).resolves.toEqual({ issues: 1, toVerify: 2 });
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: 'COMPLETED', arrivalTime: { not: null }, finalized: false } }));
     // Only the open work is checked, never the whole history
-    expect(dispatch.postServiceReadyBookingUuids).toHaveBeenCalledWith([1, 2, 4, 5, 6, 8].map(uuid));
+    expect(dispatch.postServiceReadyBookingUuids).toHaveBeenCalledWith([1, 2, 4, 5, 6].map(uuid));
     expect(bookings.list).not.toHaveBeenCalled();
   });
 
