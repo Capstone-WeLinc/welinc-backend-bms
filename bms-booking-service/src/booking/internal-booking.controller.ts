@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Query, UnauthorizedException } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
 import { BookingService } from './booking.service';
 import { BookingRouteService } from './booking-route.service';
@@ -15,10 +15,11 @@ function authenticate(provided: string | undefined) {
 export class InternalBookingController {
   constructor(private readonly bookings: BookingService, private readonly routes: BookingRouteService) {}
 
+  /** Every booking, or (spec bms/0037, the analytics projection) only those changed since an ISO time. */
   @Get()
-  list(@Headers('x-bms-service-key') key: string) {
+  list(@Headers('x-bms-service-key') key: string, @Query('since') since?: string) {
     authenticate(key);
-    return this.bookings.list();
+    return since === undefined ? this.bookings.list() : this.bookings.changedSince(since);
   }
 
   /** Spec bms/0032: the bookings behind a page of vehicle availability, by id. */
