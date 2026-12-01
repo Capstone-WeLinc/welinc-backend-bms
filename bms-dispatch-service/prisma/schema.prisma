@@ -31,6 +31,8 @@ model DispatchAssignment {
 
   @@index([vehicleId])
   @@index([driverId])
+  // Vehicle availability reads confirmed assignments from today onward (spec bms/0032)
+  @@index([state, serviceDate])
   @@map("dispatch_assignments")
 }
 

@@ -210,12 +210,14 @@ test('only authoritative fleet vehicles appear, with no sample-only vehicles or 
     dispatchJobOrder: { findMany: async () => [] },
     helper: { findMany: async () => [] },
     vehicleAvailabilitySampleVehicle: { findMany: async () => [sample('NCF-7716'), sample('ONLY-SAMPLE')] },
+    // Spec bms/0032: each truck's latest assignment before today
+    $queryRaw: async () => [],
   };
   const provider = {
     vehicles: async () => [{ id: 'real-id', plateNumber: 'NCF-7716', status: 'AVAILABLE', capacity: '0', requiredHelpers: 2 }],
     drivers: async () => [],
   };
-  const rows = await new FleetService(prisma, { lookup: async()=>new Map(), roster: async () => [] }, { list: async () => [] }, provider).vehicleAvailability();
+  const rows = await new FleetService(prisma, { lookup: async()=>new Map(), roster: async () => [] }, { list: async () => [], byIds: async () => [] }, provider).vehicleAvailability();
   assert.deepEqual(rows.map((row) => row.plateNumber), ['NCF-7716']);
   assert.equal(rows[0].id, 'real-id');
   assert.equal(rows[0].driver, null);

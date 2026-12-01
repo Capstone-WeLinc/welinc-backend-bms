@@ -21,6 +21,13 @@ export class InternalBookingController {
     return this.bookings.list();
   }
 
+  /** Spec bms/0032: the bookings behind a page of vehicle availability, by id. */
+  @Post('by-ids')
+  byIds(@Body() body: { ids?: unknown }, @Headers('x-bms-service-key') key: string) {
+    authenticate(key);
+    return this.bookings.byIds(body?.ids);
+  }
+
   @Post('route')
   async route(@Body() body: { pickupAddress?: string; deliveryAddress?: string }, @Headers('x-bms-service-key') key: string) {
     authenticate(key);

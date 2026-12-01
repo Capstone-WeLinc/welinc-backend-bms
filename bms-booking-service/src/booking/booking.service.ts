@@ -66,6 +66,15 @@ export class BookingService {
 
   list() { return this.prisma.booking.findMany({ orderBy: { createdAt: 'desc' } }); }
 
+  /** Only the bookings another BMS service shows (spec bms/0032), never the whole table. */
+  byIds(ids: unknown) {
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && uuid(id))) {
+      throw new BadRequestException('ids must be up to 1000 booking UUIDs');
+    }
+    if (!ids.length) return Promise.resolve([]);
+    return this.prisma.booking.findMany({ where: { id: { in: [...new Set(ids as string[])] } } });
+  }
+
   async truckRates(locationCode: string, truckTypeId: string) {
     const rows = await this.prisma.truckRate.findMany({
       where: { locationCode, truckTypeId, isActive: true },
