@@ -29,12 +29,14 @@ async function currentPlan(db) {
   const fingerprint = fleetFingerprint(trucks);
   if (saved && saved.fleet === fingerprint && !process.env.BMS_SEED_REPLAN) return saved;
   const rates = (await db.query('SELECT id, truck_type_id AS "truckTypeId", location_code AS "locationCode", name, rate_6hr AS rate FROM truck_rates WHERE is_active ORDER BY id')).rows;
+  // The add-ons a client can book, at the prices the web wizard charges (spec bms/0040).
+  const materials = (await db.query('SELECT name, price FROM protective_materials_catalog ORDER BY name')).rows;
   // Real bookings keep their numbers: the demo numbers each day after the highest real one.
   const lastNumbers = Object.fromEntries((await db.query(
     `SELECT split_part(booking_no,'-',2) AS day, max(split_part(booking_no,'-',3)::int) AS n FROM bookings
      WHERE booking_no ~ '^BN-[0-9]{8}-[0-9]+$' AND id NOT IN (SELECT booking_uuid FROM bms_demo_seed_records) GROUP BY 1`)).rows.map((r) => [r.day, r.n]));
   const anchor = process.env.BMS_SEED_ANCHOR_DATE || manilaToday();
-  const plan = { dataset: DATASET, anchor, fleet: fingerprint, trucks: trucks.length, bookings: planDemo({ anchor, trucks, rates, lastNumbers }) };
+  const plan = { dataset: DATASET, anchor, fleet: fingerprint, trucks: trucks.length, bookings: planDemo({ anchor, trucks, rates, materials, lastNumbers }) };
   await db.query(`INSERT INTO bms_demo_seed_runs(dataset_key, manifest, phase) VALUES($1,$2,'planned')
     ON CONFLICT(dataset_key) DO UPDATE SET manifest=EXCLUDED.manifest, phase='planned', updated_at=now()`, [DATASET, plan]);
   console.log(`${saved ? 'Fleet changed; replanned' : 'Planned'} ${plan.bookings.length} demo bookings over ${trucks.length} bookable trucks from ${datePlus(anchor, -365)} to ${datePlus(anchor, 14)}.`);
@@ -64,7 +66,12 @@ async function main() {
           selected_truck: JSON.stringify({ id: item.rateId, name: item.rateName, rate: item.rate, truckTypeId: item.truckType, locationCode: item.code }),
           date: item.date, preferred_time: item.time, pickup_address: item.pickup, delivery_address: item.delivery,
           delivery_location: item.deliveryCity, estimated_items: item.estimatedItems, item_details: item.itemDetails,
-          special_instructions: item.instructions, amount: item.rate,
+          special_instructions: item.instructions, notes: item.instructions,
+          // What the web wizard saves with every booking (spec bms/0040).
+          requested_payment_method: item.paymentMethod, protective_materials: item.materials, has_insurance: item.insurance,
+          permit_required: item.permit, services_availed: item.specials, additional_services_availed: JSON.stringify([]),
+          pickup_landmark: item.pickupLandmark, delivery_landmark: item.deliveryLandmark,
+          amount: item.amount, total_amount: item.totalAmount, downpayment: item.downpayment,
           status: completed ? 'Completed' : item.state === 'cancelled' ? 'Cancelled' : assigned ? 'Assigned' : 'For Plotting',
           version, operational_hold: assigned, payment_hold: item.paid, assignment_reference: assigned ? item.id : null,
           created_at: item.createdAt, updated_at: item.createdAt,

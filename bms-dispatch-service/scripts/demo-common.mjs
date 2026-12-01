@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 
-export const DATASET = 'bms-demo-v2';
+export const DATASET = 'bms-demo-v3';
 export const MANILA = 'Asia/Manila';
 
 export function seedError(code) { const error = new Error(code); error.seedCode = code; return error; }
@@ -190,12 +190,56 @@ const ITEMS = {
 };
 const INSTRUCTIONS = [null, null, null, '3rd floor, no elevator.', 'Gate pass needed from the admin office.', 'Fragile: glass display cabinet.', 'Call upon arrival.', 'Loading dock opens at 8 AM.', 'Narrow street; the truck parks at the corner.'];
 
+// ---- Booking details the web wizard always saves (spec bms/0040) ----
+
+/** The wizard's payment options (spec bms/0040): cards go through Xendit, so they are not a method of their own. */
+export const PAYMENT_METHODS = [['GCash', 35], ['COD', 25], ['BDO', 20], ['Xendit', 20]];
+/** The Daily Sales method a booked payment method is collected as. */
+export const COLLECTION_METHOD = { COD: 'Cash', GCash: 'GCash', BDO: 'BDO', Xendit: 'Xendit' };
+/** Prices the web wizard adds to the truck rate (welinc-web-bms CostSummary.tsx). */
+export const INSURANCE_PRICE = 1500;
+export const COD_CHARGE = 300;
+export const SHARES = { addOns: 0.3, downpayment: 0.4, insurance: 0.2, permit: 0.15, specials: 0.35, landmark: 0.5 };
+const SPECIALS = ['Fragile Items', 'Heavy Items', 'Appliance Handling'];
+const LANDMARKS = ['Near the barangay hall', 'Beside the 7-Eleven', 'Across the chapel', 'Near the elementary school', 'Behind the public market', 'In front of the basketball court', 'Near the gasoline station', 'Corner of the main road'];
+const money = (value) => Math.round(value * 100) / 100;
+export const pesos = (value) => `₱${money(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** Up to n different items of a list, in the list's order. */
+function some(r, list, n) {
+  const chosen = new Set();
+  while (chosen.size < Math.min(n, list.length)) chosen.add(Math.floor(r() * list.length));
+  return [...chosen].sort((a, b) => a - b).map((i) => list[i]);
+}
+/**
+ * The payment method, add-ons, extras, down payment and amount of one booking, the way the web
+ * wizard adds them up. Seeded from the booking number, so the rest of the plan stays as it was.
+ */
+export function bookingDetails(bookingNo, rate, materials) {
+  const r = random(`details:${bookingNo}`);
+  const paymentMethod = weighted(r, PAYMENT_METHODS);
+  const addOns = r() < SHARES.addOns ? some(r, materials, 1 + Math.floor(r() * 5)) : [];
+  const insurance = r() < SHARES.insurance, permit = r() < SHARES.permit;
+  const specials = r() < SHARES.specials ? some(r, SPECIALS, 1 + Math.floor(r() * 2)) : [];
+  const pickupLandmark = r() < SHARES.landmark ? pick(r, LANDMARKS) : null;
+  const deliveryLandmark = r() < SHARES.landmark ? pick(r, LANDMARKS) : null;
+  const amount = money(rate + addOns.reduce((sum, item) => sum + item.price, 0) + (insurance ? INSURANCE_PRICE : 0) + (paymentMethod === 'COD' ? COD_CHARGE : 0));
+  const hasDownpayment = r() < SHARES.downpayment;
+  const downpayment = hasDownpayment ? Math.floor((amount * (0.3 + 0.2 * r())) / 10) * 10 : null;
+  return {
+    paymentMethod, materials: addOns.map((item) => item.name), insurance, permit, specials,
+    pickupLandmark, deliveryLandmark, amount, totalAmount: pesos(amount), downpayment,
+  };
+}
+
 /**
  * The whole demo for a fleet, as booking stores it: one plan, written once and then only read back.
  * trucks: [{ id, plate, truckType, garage }] (bookable only); rates: active truck_rates rows;
+ * materials: protective materials catalog rows [{ name, price }];
  * lastNumbers: { 'YYYYMMDD': highest real booking number suffix that day }.
  */
-export function planDemo({ anchor, trucks, rates, lastNumbers = {} }) {
+export function planDemo({ anchor, trucks, rates, materials, lastNumbers = {} }) {
+  if (!materials?.length) throw seedError('PROTECTIVE_MATERIALS_CATALOG_EMPTY');
+  const catalog = [...materials].map((m) => ({ name: m.name, price: Number(m.price) })).sort((a, b) => a.name.localeCompare(b.name));
   const buckets = new Map();
   for (const truck of trucks) {
     const key = `${truck.truckType}|${truck.garage}`;
@@ -257,6 +301,7 @@ export function planDemo({ anchor, trucks, rates, lastNumbers = {} }) {
     next[prefix] = (next[prefix] ?? Number(lastNumbers[prefix] ?? 0)) + 1;
     item.bookingNo = `BN-${prefix}-${String(next[prefix]).padStart(5, '0')}`;
     item.id = demoBookingId(item.bookingNo, item.createdAt);
+    Object.assign(item, bookingDetails(item.bookingNo, item.rate, catalog));
   }
   return planned.sort((a, b) => `${a.date} ${dispatchTime(a.time)} ${a.bookingNo}`.localeCompare(`${b.date} ${dispatchTime(b.time)} ${b.bookingNo}`));
 }
@@ -271,6 +316,8 @@ export function paymentFor(booking) {
   if (Number(booking.version) >= 5) return 'refunded';
   return unit(`payment:${booking.id}`) < 0.08 ? 'partial' : 'paid';
 }
+/** What the client still owes after the down payment: what a paid booking's collection is for. */
+export const balanceDue = (booking) => money(Number(booking.amount) - Number(booking.downpayment ?? 0));
 
 // ---- Rows the seed owns ----
 

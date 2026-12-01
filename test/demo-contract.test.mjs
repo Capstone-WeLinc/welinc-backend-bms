@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
   planDemo, truckTypeFor, helpersFor, demandFactor, isDemoBooking, paymentFor, dispatchTime, datePlus, TRUCK_TYPES, JOBS_PER_TRUCK_DAY,
+  balanceDue, COLLECTION_METHOD, INSURANCE_PRICE, COD_CHARGE,
 } from '../scripts/demo-common.mjs';
 
 // The local VMMS fleet today (6 trucks) and a slice of the truck rates catalog.
@@ -23,8 +24,14 @@ for (const code of ['NC', 'N1', 'N2', 'S1', 'S2', 'L1', 'L2', 'R1', 'R2']) {
   rates.push({ id: `${code}-4w2`, truckTypeId: TRUCK_TYPES.van, locationCode: code, name: `${code}: 4W L300 FB Van (2 HELPERS)`, rate: 6480 });
 }
 for (const code of ['NN', 'SS']) rates.push({ id: `${code}-6w`, truckTypeId: TRUCK_TYPES.sixWheeler, locationCode: code, name: `${code}: 6W 14FT. Truck w/ lifter`, rate: 5990 });
+// The protective materials catalog (booking prisma/seeds/catalogs.sql).
+const materials = [
+  { name: '20x20x20 Box', price: '130.00' }, { name: 'Bubble Wrap', price: '1000.00' }, { name: 'Cling Wrap', price: '400.00' },
+  { name: 'Half Bubble Wrap', price: '500.00' }, { name: 'Packaging Tape', price: '50.00' },
+];
+const price = new Map(materials.map((m) => [m.name, Number(m.price)]));
 const anchor = '2026-11-30';
-const plan = planDemo({ anchor, trucks, rates, lastNumbers: { 20261118: 1 } });
+const plan = planDemo({ anchor, trucks, rates, materials, lastNumbers: { 20261118: 1 } });
 
 test('VMMS trucks map to the BMS truck type a customer books (C2)', () => {
   assert.deepEqual(fleet.map(truckTypeFor), [TRUCK_TYPES.sixWheeler, TRUCK_TYPES.closedVan, null, TRUCK_TYPES.van, null, TRUCK_TYPES.closedVan]);
@@ -96,7 +103,43 @@ test('booking numbers continue after real ones and ids mark demo bookings', () =
   if (onRealDay.length) assert(onRealDay.every((b) => Number(b.bookingNo.slice(-5)) > 1));
   for (const b of plan.slice(0, 50)) assert(isDemoBooking({ id: b.id, bookingNo: b.bookingNo, createdAt: b.createdAt }));
   assert(!isDemoBooking({ id: plan[0].id, bookingNo: plan[1].bookingNo, createdAt: plan[0].createdAt }));
-  assert.deepEqual(planDemo({ anchor, trucks, rates, lastNumbers: { 20261118: 1 } }).map((b) => b.id), plan.map((b) => b.id), 'same inputs, same plan');
+  assert.deepEqual(planDemo({ anchor, trucks, rates, materials, lastNumbers: { 20261118: 1 } }).map((b) => b.id), plan.map((b) => b.id), 'same inputs, same plan');
+});
+
+test('every booking has the details the web wizard saves, at the stated shares (spec bms/0040)', () => {
+  const share = (test) => plan.filter(test).length / plan.length;
+  const near = (value, target, label) => assert(Math.abs(value - target) < 0.05, `${label}: ${value.toFixed(3)} vs ${target}`);
+  near(share((b) => b.paymentMethod === 'GCash'), 0.35, 'GCash');
+  near(share((b) => b.paymentMethod === 'COD'), 0.25, 'COD');
+  near(share((b) => b.paymentMethod === 'BDO'), 0.2, 'BDO');
+  near(share((b) => b.paymentMethod === 'Xendit'), 0.2, 'Xendit');
+  near(share((b) => b.materials.length > 0), 0.3, 'add-ons');
+  near(share((b) => b.downpayment !== null), 0.4, 'down payment');
+  near(share((b) => b.insurance), 0.2, 'insurance');
+  near(share((b) => b.permit), 0.15, 'permit');
+  near(share((b) => b.specials.length > 0), 0.35, 'special handling');
+  near(share((b) => b.pickupLandmark !== null), 0.5, 'pickup landmark');
+  const counts = new Set(plan.map((b) => b.materials.length));
+  for (const n of [0, 1, 2, 3, 4, 5]) assert(counts.has(n), `${n} add-ons`);
+  for (const b of plan) {
+    assert(Object.keys(COLLECTION_METHOD).includes(b.paymentMethod), b.paymentMethod);
+    assert.equal(new Set(b.materials).size, b.materials.length);
+    assert(b.materials.every((name) => price.has(name)));
+    const expected = b.rate + b.materials.reduce((sum, name) => sum + price.get(name), 0) + (b.insurance ? INSURANCE_PRICE : 0) + (b.paymentMethod === 'COD' ? COD_CHARGE : 0);
+    assert.equal(b.amount, Math.round(expected * 100) / 100, b.bookingNo);
+    assert.equal(b.totalAmount, `₱${b.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+    if (b.downpayment !== null) {
+      assert.equal(b.downpayment % 10, 0);
+      assert(b.downpayment >= Math.floor(b.amount * 0.3 / 10) * 10 - 10 && b.downpayment <= b.amount * 0.5, b.bookingNo);
+    }
+  }
+  assert.throws(() => planDemo({ anchor, trucks, rates, materials: [], lastNumbers: {} }), /PROTECTIVE_MATERIALS_CATALOG_EMPTY/);
+});
+
+test('a paid booking is collected for what was left after the down payment, the way it was booked', () => {
+  assert.equal(balanceDue({ amount: '3530.00', downpayment: '1200.00' }), 2330);
+  assert.equal(balanceDue({ amount: '3530.00', downpayment: null }), 3530);
+  assert.deepEqual(COLLECTION_METHOD, { COD: 'Cash', GCash: 'GCash', BDO: 'BDO', Xendit: 'Xendit' });
 });
 
 test('payments and times completion repeats from the booking row', () => {
