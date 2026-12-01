@@ -3,7 +3,7 @@
 // reads bookings and trips from their internal APIs.
 import { assertSeedAllowed } from './seed-guard.mjs';
 import {
-  DATASET, isDemoBooking, paymentFor, dispatchTime, manilaToday, manilaTime, seedId, random, pick, weighted,
+  DATASET, isDemoBooking, paymentFor, balanceDue, COLLECTION_METHOD, dispatchTime, manilaToday, manilaTime, seedId, random, pick, weighted,
   internal, ownedRecords, insertOwned, removeStale, transaction, seedError, reportSeedFailure,
 } from './demo-common.mjs';
 import { readFile } from 'node:fs/promises';
@@ -66,12 +66,16 @@ async function main() {
         if (payment === 'pending') { day.pending = true; }
         else day.paid = true;
         const collectionId = seedId('collection', booking.id), verified = payment !== 'pending';
-        const method = weighted(r, [['Cash', 40], ['GCash', 35], ['BDO', 15], ['BPI', 10]]);
+        // Paid the way the client booked; COD is collected as cash (spec bms/0040).
+        const method = COLLECTION_METHOD[booking.requestedPaymentMethod] ?? weighted(r, [['Cash', 40], ['GCash', 35], ['BDO', 15], ['Xendit', 10]]);
+        // The collection is what the client still owed after the down payment.
+        const due = balanceDue(booking);
+        const collected = payment === 'partial' ? Math.round(due / 2) : due;
         const reference = method === 'Cash' ? `OR-${String(10000 + Math.floor(r() * 89999))}` : method === 'GCash' ? String(1000000000000 + Math.floor(r() * 8999999999999)) : `${method}-${String(100000 + Math.floor(r() * 899999))}`;
         await insertOwned(db, owned, 'collections', {
           id: collectionId, idempotency_key: seedId('collection-request', booking.id), booking_uuid: booking.id, booking_id_alias: booking.bookingId,
           booking_no: booking.bookingNo, client_name: booking.client, garage: assignment.garage, delivery_type: assignment.deliveryType ?? 'Inhouse',
-          plate_number: order.truck, assigned_team: order.team, amount: payment === 'partial' ? Math.round(amount / 2) : amount,
+          plate_number: order.truck, assigned_team: order.team, amount: collected,
           method, reference, collected_at: finishedAt, business_date: booking.date, status: verified ? 'VERIFIED' : 'PENDING', recorded_by: people.cs,
           verified_by: verified ? people.admin : null, verified_at: verified ? finishedAt : null,
           payment_command_id: verified ? seedId('payment-command', booking.id) : null, payment_expected_version: verified ? 3 : null,
@@ -83,7 +87,7 @@ async function main() {
         }, booking.id);
         if (payment === 'refunded') {
           const refundId = seedId('refund', booking.id), reason = pick(r, ['Delivery ran late; partial refund agreed with the customer', 'One item arrived scratched; partial refund', 'Shorter trip than quoted']);
-          const refundAmount = Math.round(amount / 4);
+          const refundAmount = Math.round(collected / 4);
           await insertOwned(db, owned, 'refunds', {
             id: refundId, idempotency_key: seedId('refund-payment', booking.id), collection_id: collectionId, amount: refundAmount, reason,
             refunded_at: finishedAt, business_date: booking.date, approved_by: people.admin, payment_command_id: seedId('refund-command', booking.id),
