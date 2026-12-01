@@ -34,6 +34,17 @@ function optionalText(value: unknown, name: string, max: number): string | null 
   return value.trim() || null;
 }
 
+/** Spec bms/0038: GET /post-service/page. */
+export interface PostServicePageQuery {
+  rules: 'admin' | 'cs';
+  tab?: 'All' | 'Completed' | 'Pending Review' | 'Finalized' | 'Issue Reported';
+  search?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  page: number;
+  pageSize: number | 'all';
+}
+
 @Injectable()
 export class WorkService {
   constructor(private readonly prisma: PrismaService, private readonly bookings: BookingClient, private readonly dispatch: DispatchClient) {}
@@ -56,13 +67,39 @@ export class WorkService {
   }
 
   private async format(booking: BookingRecord) {
-    const [outcome, collections] = await Promise.all([
-      this.prisma.workOutcome.findUnique({ where: { bookingUuid: booking.id } }),
-      this.prisma.collection.findMany({ where: { bookingUuid: booking.id, status: 'VERIFIED' } }),
+    return (await this.formatMany([booking]))[0];
+  }
+
+  /**
+   * Spec bms/0038: post-service rows for many bookings with three queries (work outcomes, verified
+   * collections in creation order, their synced refunds) instead of two or three per booking.
+   */
+  private async formatMany(bookings: BookingRecord[]) {
+    if (!bookings.length) return [];
+    const ids = bookings.map((booking) => booking.id);
+    const [outcomes, collections] = await Promise.all([
+      this.prisma.workOutcome.findMany({ where: { bookingUuid: { in: ids } } }),
+      this.prisma.collection.findMany({ where: { bookingUuid: { in: ids }, status: 'VERIFIED' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
     ]);
     const refunds = collections.length ? await this.prisma.refund.findMany({
       where: { collectionId: { in: collections.map((item) => item.id) }, projectionState: 'SYNCED' },
     }) : [];
+    const outcomeBy = new Map(outcomes.map((outcome) => [outcome.bookingUuid, outcome]));
+    const collectionsBy = new Map<string, typeof collections>();
+    for (const item of collections) collectionsBy.set(item.bookingUuid, [...(collectionsBy.get(item.bookingUuid) ?? []), item]);
+    return bookings.map((booking) => {
+      const own = collectionsBy.get(booking.id) ?? [];
+      const ownIds = new Set(own.map((item) => item.id));
+      return this.formatRow(booking, outcomeBy.get(booking.id) ?? null, own, refunds.filter((item) => ownIds.has(item.collectionId)));
+    });
+  }
+
+  private formatRow(
+    booking: BookingRecord,
+    outcome: { postServiceStatus: string; arrivalTime: string | null; additionalMaterials: string[]; issueReported: boolean; issueDetails: string | null; completionNotes: string | null; finalizedAt: Date | null; finalizedBy: string | null } | null,
+    collections: { amount: unknown; method: string }[],
+    refunds: { amount: unknown }[],
+  ) {
     const paid = collections.reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0) -
       refunds.reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0);
     const due = booking.amount === null ? null : Math.round(Number(booking.amount) * 100);
@@ -97,9 +134,72 @@ export class WorkService {
     const submitted = new Set(submittedWork
       .filter((work) => work.arrivalTime?.trim() && (!work.issueReported || work.issueDetails?.trim()))
       .map((work) => work.bookingUuid));
-    return Promise.all(bookings.filter((item) =>
+    return this.formatMany(bookings.filter((item) =>
       ready.has(item.id) && submitted.has(item.id) && !this.isCancelled(item),
-    ).map((item) => this.format(item)));
+    ));
+  }
+
+  /**
+   * Spec bms/0038: one page of the Admin or CS Post-Service list, with its tab, search and date
+   * filters and its four counts, done on the server with each page's own rules (rules=admin|cs).
+   * The list is the same as list(): ready in dispatch, report submitted, not cancelled, newest
+   * booking first. Only the summaries needed to filter are read for every record; full rows are
+   * built for the page shown (or every filtered row, for "All rows" and exports).
+   */
+  async page(query: PostServicePageQuery) {
+    const submittedWork = (await this.prisma.workOutcome.findMany({
+      where: { status: 'COMPLETED', arrivalTime: { not: null } },
+      select: { bookingUuid: true, arrivalTime: true, issueReported: true, issueDetails: true, postServiceStatus: true },
+    })).filter((work) => work.arrivalTime?.trim() && (!work.issueReported || work.issueDetails?.trim()));
+    const workBy = new Map(submittedWork.map((work) => [work.bookingUuid, work]));
+    const ids = [...workBy.keys()];
+    const [readyUuids, summaries] = ids.length
+      ? await Promise.all([this.dispatch.postServiceReadyBookingUuids(ids), this.bookings.summaries(ids)])
+      : [[], []];
+    const ready = new Set(readyUuids);
+    const rows = summaries
+      .filter((summary) => ready.has(summary.id) && !/^cancelled?$/i.test(String(summary.status).trim()))
+      .map((summary) => {
+        const work = workBy.get(summary.id)!;
+        return { ...summary, postServiceStatus: work.postServiceStatus, issueReported: work.issueReported };
+      });
+
+    const cs = query.rules === 'cs';
+    // The CS page's status (getCustomerServiceStatus in CsPostService.tsx)
+    const csStatus = (row: (typeof rows)[number]) => (row.issueReported ? 'Issue Reported'
+      : row.postServiceStatus === 'Finalized' ? 'Finalized'
+        : row.status === 'Completed' ? 'Completed' : row.postServiceStatus || 'Pending Review');
+    const pending = (row: (typeof rows)[number]) => (cs ? csStatus(row) === 'Pending Review' : !row.postServiceStatus || row.postServiceStatus === 'Pending Review');
+    const finalized = (row: (typeof rows)[number]) => (cs ? csStatus(row) : row.postServiceStatus) === 'Finalized';
+    const counts = {
+      total: rows.length,
+      pendingReview: rows.filter(pending).length,
+      finalized: rows.filter(finalized).length,
+      issues: rows.filter((row) => row.issueReported === true).length,
+    };
+
+    // Admin searches the text as typed; CS trims it first
+    const search = (cs ? (query.search ?? '').trim() : query.search ?? '').toLowerCase();
+    const filtered = rows.filter((row) => {
+      const matchSearch = (cs && !search) || String(row.bookingNo ?? '').toLowerCase().includes(search) || row.client.toLowerCase().includes(search);
+      const tab = query.tab ?? 'All';
+      const matchTab = tab === 'All'
+        || (tab === 'Completed' && row.status === 'Completed')
+        || (tab === 'Pending Review' && (cs ? csStatus(row) === 'Pending Review' : row.postServiceStatus === 'Pending Review'))
+        || (tab === 'Finalized' && finalized(row))
+        || (tab === 'Issue Reported' && row.issueReported === true);
+      const day = String(row.date || '').slice(0, 10);
+      const matchDate = (!query.dateFrom || day >= query.dateFrom) && (!query.dateTo || day <= query.dateTo);
+      return matchSearch && matchTab && matchDate;
+    });
+
+    const size = query.pageSize === 'all' ? Math.max(1, filtered.length) : query.pageSize;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / size));
+    const page = Math.min(Math.max(1, query.page), totalPages);
+    const shown = filtered.slice((page - 1) * size, page * size);
+    const full = new Map((await this.bookings.byIds(shown.map((row) => row.id))).map((booking) => [booking.id, booking]));
+    const items = await this.formatMany(shown.map((row) => full.get(row.id)).filter((booking): booking is BookingRecord => Boolean(booking)));
+    return { items, total: filtered.length, page, pageSize: query.pageSize, counts };
   }
 
   /**

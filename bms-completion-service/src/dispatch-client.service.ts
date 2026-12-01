@@ -7,6 +7,12 @@ export class DispatchClient {
   /** `only` asks about just those bookings (spec bms/0033), so the whole history isn't sent back. */
   async postServiceReadyBookingUuids(only?: string[]): Promise<string[]> {
     if (only && !only.length) return [];
+    // Spec bms/0038: dispatch checks at most 1000 bookings per call
+    if (only && only.length > 1000) {
+      const batches: string[][] = [];
+      for (let start = 0; start < only.length; start += 1000) batches.push(only.slice(start, start + 1000));
+      return (await Promise.all(batches.map((batch) => this.postServiceReadyBookingUuids(batch)))).flat();
+    }
     const key = process.env.BMS_INTERNAL_SERVICE_KEY;
     if (!key || key.length < 32) throw new ServiceUnavailableException('Internal service identity is not configured');
     const root = process.env.DISPATCH_API_URL || 'http://127.0.0.1:3022';
