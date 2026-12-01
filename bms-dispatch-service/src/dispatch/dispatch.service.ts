@@ -32,6 +32,15 @@ function addDateDays(dateKey: string, days: number) {
   return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
 }
 
+/** Two calendar days, YYYY-MM-DD, the first on or before the second (spec bms/0034). */
+function dayRange(from: unknown, to: unknown) {
+  const valid = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+    && addDateDays(value, 0) === value;
+  if (!valid(from) || !valid(to)) throw new BadRequestException('from and to must be dates like 2026-11-10');
+  if (from > to) throw new BadRequestException('from must be on or before to');
+  return { from, to };
+}
+
 /**
  * Reads an assignment request. A Subcon booking is done by a subcontractor's own truck and driver,
  * so it has no garage, vehicle or driver of ours: those are stored as null and only helpers are assigned.
@@ -536,7 +545,43 @@ export class DispatchService {
     return this.schedule(id);
   }
 
-  assignments() { return this.prisma.dispatchAssignment.findMany({ orderBy: { createdAt: 'desc' } }); }
+  /** Every assignment, or (spec bms/0034) only those whose service date is between two days. */
+  assignments(from?: string, to?: string) {
+    if (from === undefined && to === undefined) return this.prisma.dispatchAssignment.findMany({ orderBy: { createdAt: 'desc' } });
+    const range = dayRange(from, to);
+    return this.prisma.dispatchAssignment.findMany({
+      where: { serviceDate: { gte: range.from, lte: range.to } }, orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  /**
+   * Job orders issued between two Asia/Manila days, counted in the database (spec bms/0034,
+   * the Operational Report). Same rule as the job order list the report used to read: an active
+   * (not superseded) order that is Pending or Distributed, on a complete confirmed assignment.
+   * `withBookings` also lists each one's booking, for the report's Services and Vehicle filters.
+   */
+  async issuedJobOrders(from?: string, to?: string, withBookings = false) {
+    const range = dayRange(from, to);
+    const start = new Date(`${range.from}T00:00:00+08:00`);
+    const end = new Date(`${addDateDays(range.to, 1)}T00:00:00+08:00`);
+    const issued = Prisma.sql`
+      FROM dispatch_job_orders jo
+      JOIN dispatch_assignments a ON a.booking_uuid = jo.booking_uuid
+      WHERE jo.generated_at >= ${start} AND jo.generated_at < ${end}
+        AND lower(btrim(jo.state)) <> 'superseded'
+        AND lower(btrim(jo.status)) IN ('pending', 'distributed')
+        AND a.state = 'CONFIRMED' AND cardinality(a.helper_ids) > 0
+        AND (a.delivery_type = 'Subcon' OR a.driver_id IS NOT NULL)`;
+    const [[counts], bookings] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ total: number; notDistributed: number }>>`
+        SELECT count(*)::int AS total, (count(*) FILTER (WHERE lower(btrim(jo.status)) = 'pending'))::int AS "notDistributed" ${issued}`,
+      withBookings
+        ? this.prisma.$queryRaw<Array<{ bookingUuid: string; notDistributed: boolean }>>`
+          SELECT jo.booking_uuid::text AS "bookingUuid", lower(btrim(jo.status)) = 'pending' AS "notDistributed" ${issued}`
+        : Promise.resolve(null),
+    ]);
+    return { from: range.from, to: range.to, total: counts.total, notDistributed: counts.notDistributed, ...(bookings && { bookings }) };
+  }
 
   async releaseForReview(bookingUuid: string) {
     requireUuid(bookingUuid);

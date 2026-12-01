@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { BmsRoles, DispatchAuthGuard } from '../dispatch-auth.guard';
 import { DispatchService } from './dispatch.service';
 
@@ -8,8 +8,9 @@ import { DispatchService } from './dispatch.service';
 export class DispatchController {
   constructor(private readonly dispatch: DispatchService) {}
 
+  /** Optional `from`/`to` (YYYY-MM-DD) limit it to those service dates (spec bms/0034, the demand forecast). */
   @Get('assignments')
-  assignments() { return this.dispatch.assignments(); }
+  assignments(@Query('from') from?: string, @Query('to') to?: string) { return this.dispatch.assignments(from, to); }
 
   @Get('assignments/:bookingUuid')
   assignment(@Param('bookingUuid') bookingUuid: string) { return this.dispatch.assignment(bookingUuid); }
@@ -22,6 +23,12 @@ export class DispatchController {
 
   @Get('job-orders')
   jobOrders() { return this.dispatch.jobOrders(); }
+
+  /** Spec bms/0034: job orders issued between two Manila days, for the Operational Report. Before `:id`. */
+  @Get('job-orders/issued') @BmsRoles('ADMIN')
+  issuedJobOrders(@Query('from') from?: string, @Query('to') to?: string, @Query('bookings') bookings?: string) {
+    return this.dispatch.issuedJobOrders(from, to, bookings === 'true');
+  }
 
   @Get('job-orders/:id')
   jobOrder(@Param('id') id: string) { return this.dispatch.jobOrder(id); }
