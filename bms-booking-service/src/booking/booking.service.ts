@@ -107,6 +107,29 @@ export class BookingService {
     }));
   }
 
+  /**
+   * Spec bms/0038: the few fields the post-service list filters and sorts on, for up to 1000
+   * bookings, newest first (the order of the full list).
+   */
+  summaries(ids: unknown) {
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && uuid(id))) {
+      throw new BadRequestException('ids must be up to 1000 booking UUIDs');
+    }
+    if (!ids.length) return Promise.resolve([]);
+    return this.prisma.booking.findMany({
+      where: { id: { in: [...new Set(ids as string[])] } },
+      select: { id: true, bookingId: true, bookingNo: true, client: true, date: true, status: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  /** Spec bms/0038: one booking by its alias (bookingId, unique), so other services needn't read every booking to find it. */
+  async byAlias(bookingId: string) {
+    const booking = await this.prisma.booking.findUnique({ where: { bookingId } });
+    if (!booking) throw new NotFoundException('Booking not found');
+    return booking;
+  }
+
   async get(id: string) {
     if (!uuid(id)) throw new BadRequestException('Invalid booking ID');
     const booking = await this.prisma.booking.findUnique({ where: { id } });

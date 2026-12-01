@@ -49,6 +49,20 @@ export class InternalBookingController {
     return this.bookings.hasPendingChange(id);
   }
 
+  /** Spec bms/0038: the post-service list's filter fields for up to 1000 bookings. */
+  @Post('summaries')
+  summaries(@Body() body: { ids?: unknown }, @Headers('x-bms-service-key') key: string) {
+    authenticate(key);
+    return this.bookings.summaries(body?.ids);
+  }
+
+  /** Spec bms/0038: one booking by its alias. */
+  @Get('alias/:bookingId')
+  byAlias(@Param('bookingId') bookingId: string, @Headers('x-bms-service-key') key: string) {
+    authenticate(key);
+    return this.bookings.byAlias(bookingId);
+  }
+
   @Get(':id')
   get(@Param('id') id: string, @Headers('x-bms-service-key') key: string) {
     authenticate(key);

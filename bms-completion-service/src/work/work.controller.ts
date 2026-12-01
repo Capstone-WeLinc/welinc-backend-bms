@@ -1,7 +1,7 @@
-import { Body, Controller, Get, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { BmsRoles, CompletionAuthGuard } from '../completion-auth.guard';
-import { WorkService } from './work.service';
+import { WorkService, type PostServicePageQuery } from './work.service';
 
 type ActorRequest = Request & { bmsIdentity?: { sub?: string } };
 
@@ -22,6 +22,9 @@ export class WorkController {
   @Get('pending') @BmsRoles('ADMIN') pending() { return this.work.pending(); }
   // Spec bms/0033: the dashboards' counts; declared before `:id`
   @Get('dashboard') dashboard() { return this.work.dashboard(); }
+  /** Spec bms/0038: one page of the Admin (rules=admin) or CS (rules=cs) Post-Service list. Before `:id`. */
+  @Get('page') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS')
+  page(@Query() query: Record<string, string | undefined>) { return this.work.page(postServicePageQuery(query)); }
   @Get(':id') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS') get(@Param('id') id: string) { return this.work.get(id); }
   @Post(':id/retry') @BmsRoles('ADMIN') retry(@Param('id') id: string, @Req() request: ActorRequest) {
     return this.work.retry(id, request.bmsIdentity!.sub!);
@@ -29,4 +32,27 @@ export class WorkController {
   @Put(':id') upsert(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: ActorRequest) {
     return this.work.upsert(id, body, request.bmsIdentity!.sub!);
   }
+}
+
+const POST_SERVICE_TABS = ['All', 'Completed', 'Pending Review', 'Finalized', 'Issue Reported'] as const;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Reads and checks GET /post-service/page's query (spec bms/0038). */
+export function postServicePageQuery(raw: Record<string, string | undefined>): PostServicePageQuery {
+  const rules = raw.rules ?? 'admin';
+  if (rules !== 'admin' && rules !== 'cs') throw new BadRequestException('rules must be admin or cs');
+  const tab = (raw.tab ?? 'All') as PostServicePageQuery['tab'];
+  if (!POST_SERVICE_TABS.includes(tab!)) throw new BadRequestException(`tab must be one of ${POST_SERVICE_TABS.join(', ')}`);
+  const search = raw.search ?? '';
+  if (search.length > 200) throw new BadRequestException('search is too long');
+  for (const name of ['dateFrom', 'dateTo'] as const) {
+    if (raw[name] && !DAY.test(raw[name]!)) throw new BadRequestException(`${name} must be a date like 2026-11-10`);
+  }
+  const page = Number(raw.page ?? 1);
+  if (!Number.isInteger(page) || page < 1) throw new BadRequestException('page must be 1 or more');
+  const pageSize = raw.pageSize === 'all' ? 'all' : Number(raw.pageSize ?? 8);
+  if (pageSize !== 'all' && (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1000)) {
+    throw new BadRequestException('pageSize must be all or 1 to 1000');
+  }
+  return { rules, tab, search, dateFrom: raw.dateFrom || undefined, dateTo: raw.dateTo || undefined, page, pageSize };
 }
