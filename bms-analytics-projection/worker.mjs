@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import pg from 'pg';
 import { workerConfig } from './config.mjs';
+import { salesRows, writeSales } from './sales.mjs';
 const settings = workerConfig(process.env);
 
 const key = process.env.BMS_INTERNAL_SERVICE_KEY;
@@ -57,8 +58,8 @@ export async function projectOnce() {
         status, amount, created_at, updated_at, service_type, address, payment_status,
         payment_method, full_name, contact, email, notes, services_availed, protective_materials,
         post_service_status, amount_paid, arrival_time, additional_materials, completion_notes,
-        issue_reported, issue_details, finalized_at, finalized_by)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
+        issue_reported, issue_details, finalized_at, finalized_by, time)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32)
         ON CONFLICT (id) DO UPDATE SET
           booking_id=EXCLUDED.booking_id, booking_no=EXCLUDED.booking_no, client=EXCLUDED.client,
           service=EXCLUDED.service, date=EXCLUDED.date, pickup_address=EXCLUDED.pickup_address,
@@ -70,7 +71,8 @@ export async function projectOnce() {
           post_service_status=EXCLUDED.post_service_status, amount_paid=EXCLUDED.amount_paid,
           arrival_time=EXCLUDED.arrival_time, additional_materials=EXCLUDED.additional_materials,
           completion_notes=EXCLUDED.completion_notes, issue_reported=EXCLUDED.issue_reported,
-          issue_details=EXCLUDED.issue_details, finalized_at=EXCLUDED.finalized_at, finalized_by=EXCLUDED.finalized_by`,
+          issue_details=EXCLUDED.issue_details, finalized_at=EXCLUDED.finalized_at, finalized_by=EXCLUDED.finalized_by,
+          time=EXCLUDED.time`,
         [booking.id, booking.bookingId, booking.bookingNo, booking.client, booking.service,
           booking.date, booking.pickupAddress, booking.deliveryAddress,
           booking.status, booking.amount, booking.createdAt, booking.updatedAt,
@@ -80,7 +82,7 @@ export async function projectOnce() {
           work?.postServiceStatus ?? 'Pending Review', paidCents / 100,
           work?.arrivalTime ?? null, work?.additionalMaterials ?? [], work?.completionNotes ?? null,
           work?.issueReported ?? false, work?.issueDetails ?? null, work?.finalizedAt ?? null,
-          work?.finalizedBy ?? null]);
+          work?.finalizedBy ?? null, booking.preferredTime ?? null]);
       await client.query(`INSERT INTO bms_projection_rows (booking_uuid, projected_at) VALUES ($1, now())
         ON CONFLICT (booking_uuid) DO UPDATE SET projected_at=now()`, [booking.id]);
       if (assignment) {
@@ -100,8 +102,11 @@ export async function projectOnce() {
     const stale = await client.query('SELECT booking_uuid FROM bms_projection_rows WHERE NOT (booking_uuid = ANY($1::uuid[]))', [ids]);
     for (const row of stale.rows) await client.query('DELETE FROM bookings WHERE id=$1', [row.booking_uuid]);
     await client.query('DELETE FROM bms_projection_rows WHERE NOT (booking_uuid = ANY($1::uuid[]))', [ids]);
+    // Spec bms/0036: the Daily Sales rows, for the Admin Reports page's Daily and Monthly reports
+    const sales = salesRows(completion.collections, completion.refunds);
+    const salesWritten = await writeSales(client, sales);
     await client.query('COMMIT');
-    return { bookings: bookings.length, assignments: assignments.length };
+    return { bookings: bookings.length, assignments: assignments.length, sales: salesWritten ? sales.length : 'skipped' };
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
