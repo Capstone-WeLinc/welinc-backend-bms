@@ -21,8 +21,15 @@ model WorkOutcome {
   issueReported     Boolean  @default(false) @map("issue_reported")
   issueDetails      String?  @map("issue_details")
   completionNotes   String?  @map("completion_notes")
+  // Customer Support closed the record (spec bms/0039). Kept apart from postServiceStatus, so a
+  // record with an issue keeps showing "Issue Reported" once finalized. Set only by the CS finalize.
+  finalized         Boolean  @default(false)
   finalizedBy       String?  @map("finalized_by") @db.Uuid
   finalizedAt       DateTime? @map("finalized_at") @db.Timestamptz(6)
+  // The add-ons availed during the trip, priced from booking's catalog when saved (spec bms/0039):
+  // [{ name, price }]. Their sum is added to the booking amount as the amount to collect.
+  addOnItems        Json     @default("[]") @map("add_on_items")
+  addOnTotal        Decimal  @default(0) @map("add_on_total") @db.Decimal(12, 2)
   // A driver's form from the mobile app (spec bms/0022). The driver is never stored as finalizedBy.
   submittedBy       String?  @map("submitted_by") @db.Uuid
   submittedAt       DateTime? @map("submitted_at") @db.Timestamptz(6)
@@ -39,6 +46,7 @@ model WorkOutcome {
 
   // The analytics projection asks for the work outcomes changed since its last run (spec bms/0037)
   @@index([updatedAt])
+  @@index([finalized])
   @@map("work_outcomes")
 }
 

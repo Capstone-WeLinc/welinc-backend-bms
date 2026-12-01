@@ -29,12 +29,18 @@ export class WorkController {
   @Post(':id/retry') @BmsRoles('ADMIN') retry(@Param('id') id: string, @Req() request: ActorRequest) {
     return this.work.retry(id, request.bmsIdentity!.sub!);
   }
-  @Put(':id') upsert(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: ActorRequest) {
+  // Spec bms/0039: only Customer Service edits and finalizes on the web; Admin and Operations view.
+  @Put(':id') @BmsRoles('CUSTOMER_SUPPORT')
+  upsert(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: ActorRequest) {
     return this.work.upsert(id, body, request.bmsIdentity!.sub!);
+  }
+  @Post(':id/finalize') @BmsRoles('CUSTOMER_SUPPORT')
+  finalize(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: ActorRequest) {
+    return this.work.finalize(id, body ?? {}, request.bmsIdentity!.sub!);
   }
 }
 
-const POST_SERVICE_TABS = ['All', 'Completed', 'Pending Review', 'Finalized', 'Issue Reported'] as const;
+const POST_SERVICE_TABS = ['All', 'Pending Review', 'Completed', 'Issue Reported'] as const;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Reads and checks GET /post-service/page's query (spec bms/0038). */

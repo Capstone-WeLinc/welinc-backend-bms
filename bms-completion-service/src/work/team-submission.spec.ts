@@ -9,9 +9,13 @@ type Row = Record<string, any>;
 const DRIVER = randomUUID();
 const OTHER_DRIVER = randomUUID();
 const CS = randomUUID();
+const OTHER_CS = randomUUID();
 const BOOKING = randomUUID();
 const NOT_MINE = randomUUID();
 
+// The protective materials catalog as booking serves it (spec bms/0039).
+let catalog: { name: string; price: number }[];
+let catalogReads: number;
 let outcomes: Row[];
 let clock: number;
 let bookingStatus: string;
@@ -25,20 +29,24 @@ function setup() {
   clock = Date.parse('2026-12-01T00:00:00Z');
   bookingStatus = 'Assigned';
   commands = [];
+  catalogReads = 0;
+  catalog = [{ name: 'Bubble Wrap', price: 1000 }, { name: 'Cling Wrap', price: 400 }, { name: '20x20x20 Box', price: 130 }];
   const find = (where: Row) => outcomes.find((row) => row.bookingUuid === where.bookingUuid) ?? null;
   const workOutcome = {
     findUnique: async ({ where }: any) => find(where),
     findUniqueOrThrow: async ({ where }: any) => find(where)!,
     findMany: async ({ where }: any) => outcomes.filter((row) => where.bookingUuid.in.includes(row.bookingUuid)),
+    count: async ({ where }: any) => outcomes.filter((row) => row.bookingUuid === where.bookingUuid && row.status !== 'DRAFT').length,
     upsert: async ({ where, create, update }: any) => {
       const row = find(where);
       if (row) Object.assign(row, update, { updatedAt: stamp() });
-      else outcomes.push({ lastEditedBy: null, submittedBy: null, lastError: null, ...create, updatedAt: stamp() });
+      else outcomes.push({ lastEditedBy: null, submittedBy: null, lastError: null, finalized: false, finalizedBy: null, finalizedAt: null, ...create, updatedAt: stamp() });
       return find(where);
     },
     updateMany: async ({ where, data }: any) => {
       const row = find(where);
       if (!row || row.updatedAt.getTime() !== where.updatedAt.getTime()) return { count: 0 };
+      if (where.finalized === false && row.finalized) return { count: 0 };
       Object.assign(row, data, { updatedAt: stamp() });
       return { count: 1 };
     },
@@ -59,6 +67,7 @@ function setup() {
     resolve: async (id: string) => ({ ...booking(), id }),
     get: async (id: string) => ({ ...booking(), id }),
     command: async (_id: string, body: Row) => { commands.push(body); bookingStatus = 'Completed'; return { applied: true }; },
+    protectiveMaterials: async () => { catalogReads++; return catalog; },
   };
   const dispatch: any = {
     postServiceReadyBookingUuids: async () => [BOOKING, NOT_MINE],
@@ -81,24 +90,35 @@ async function conflictCode(promise: Promise<unknown>) {
 }
 
 describe('WorkService.submitFromTeam', () => {
-  it("saves the assigned driver's form, completes the booking and never makes the driver the finalizer", async () => {
+  it("saves the assigned driver's form as Pending Review, completes the booking and never finalizes", async () => {
     const service = setup();
     const answer = await service.submitFromTeam(BOOKING, form(), DRIVER);
     const saved = outcomes[0];
     expect(saved).toMatchObject({
-      status: 'COMPLETED', postServiceStatus: 'Completed', arrivalTime: '14:30', additionalMaterials: ['Bubble wrap'],
+      status: 'COMPLETED', postServiceStatus: 'Pending Review', arrivalTime: '14:30', additionalMaterials: ['Bubble Wrap'],
+      addOnItems: [{ name: 'Bubble Wrap', price: 1000 }], addOnTotal: 1000,
       completionNotes: 'Client happy', issueDetails: null, submittedBy: DRIVER, lastEditedBy: DRIVER,
-      finalizedBy: null, finalizedAt: null, reportedPaymentMethod: 'BDO', reportedAddOnPayment: 'Cash',
+      finalized: false, finalizedBy: null, finalizedAt: null, reportedPaymentMethod: 'BDO', reportedAddOnPayment: 'Cash',
     });
     expect(saved.submittedAt.toISOString()).toBe('2026-12-01T06:30:00.000Z');
     expect(commands).toHaveLength(1);
-    expect(answer).toMatchObject({ bookingUuid: BOOKING, postServiceLocked: false, reportedPaymentMethod: 'BDO', version: saved.updatedAt.toISOString() });
+    expect(answer).toMatchObject({
+      bookingUuid: BOOKING, postServiceLocked: false, serviceCompleted: true, reportedPaymentMethod: 'BDO',
+      postServiceStatus: 'Pending Review', amountDue: 4000, remainingBalance: 4000, version: saved.updatedAt.toISOString(),
+    });
+  });
+
+  it('shows Issue Reported when the driver reports an issue, still not finalized', async () => {
+    const service = setup();
+    await service.submitFromTeam(BOOKING, form({ issueReported: true, issueDetails: 'Scratched cabinet' }), DRIVER);
+    expect(outcomes[0]).toMatchObject({ status: 'COMPLETED', postServiceStatus: 'Issue Reported', finalized: false });
   });
 
   it('saves a draft when the service is not completed and no issue is reported', async () => {
     const service = setup();
-    await service.submitFromTeam(BOOKING, form({ serviceCompleted: false }), DRIVER);
+    const answer = await service.submitFromTeam(BOOKING, form({ serviceCompleted: false }), DRIVER);
     expect(outcomes[0]).toMatchObject({ status: 'DRAFT', postServiceStatus: 'Pending Review' });
+    expect(answer).toMatchObject({ serviceCompleted: false });
     expect(commands).toHaveLength(0);
   });
 
@@ -112,6 +132,7 @@ describe('WorkService.submitFromTeam', () => {
   it.each([
     [{ paymentMethod: 'CHEQUE' }], [{ addOnPayment: 'IOU' }], [{ addOns: 'Bubble wrap' }], [{ arrivalTime: '25:00' }],
     [{ submittedAt: 'yesterday' }], [{ issueReported: true, issueDetails: '' }], [{ serviceCompleted: 'yes' }],
+    [{ addOns: ['Gold leaf'] }],
   ])('rejects invalid details %p', async (extra) => {
     await expect(setup().submitFromTeam(BOOKING, form(extra), DRIVER)).rejects.toBeInstanceOf(BadRequestException);
     expect(outcomes).toHaveLength(0);
@@ -134,8 +155,8 @@ describe('WorkService.submitFromTeam', () => {
   it('refuses a resubmission from a copy older than an office edit, and keeps the office edit', async () => {
     const service = setup();
     const first = await service.submitFromTeam(BOOKING, form(), DRIVER);
-    await service.upsert(BOOKING, { status: 'Completed', arrivalTime: '14:00', additionalMaterials: ['Bubble wrap', 'Extra helper'], completionNotes: 'Client happy' }, CS);
-    expect(outcomes[0]).toMatchObject({ lastEditedBy: CS, finalizedBy: CS });
+    await service.upsert(BOOKING, { status: 'Completed', arrivalTime: '14:00', additionalMaterials: ['Bubble wrap', 'Cling Wrap'], completionNotes: 'Client happy' }, CS);
+    expect(outcomes[0]).toMatchObject({ lastEditedBy: CS, finalized: false, finalizedBy: null });
     let current: Row | undefined;
     try {
       await service.submitFromTeam(BOOKING, form({ completionNotes: 'Fixed typo', baseVersion: first.version }), DRIVER);
@@ -145,18 +166,18 @@ describe('WorkService.submitFromTeam', () => {
       expect(body.code).toBe('POST_SERVICE_CHANGED');
       current = body.current;
     }
-    expect(current).toMatchObject({ arrivalTime: '14:00', additionalMaterials: ['Bubble wrap', 'Extra helper'], version: outcomes[0].updatedAt.toISOString() });
+    expect(current).toMatchObject({ arrivalTime: '14:00', additionalMaterials: ['Bubble Wrap', 'Cling Wrap'], version: outcomes[0].updatedAt.toISOString() });
     expect(outcomes[0]).toMatchObject({ arrivalTime: '14:00', completionNotes: 'Client happy' });
     // Submitting again on top of the office's version is accepted.
     await service.submitFromTeam(BOOKING, form({ arrivalTime: '14:00', completionNotes: 'Fixed typo', baseVersion: current!.version }), DRIVER);
     expect(outcomes[0].completionNotes).toBe('Fixed typo');
   });
 
-  it('refuses any submission once the office has finalized', async () => {
+  it('refuses any submission once Customer Service has finalized', async () => {
     const service = setup();
     const first = await service.submitFromTeam(BOOKING, form(), DRIVER);
-    outcomes[0].postServiceStatus = 'Finalized';
-    expect(await conflictCode(service.submitFromTeam(BOOKING, form({ baseVersion: first.version }), DRIVER))).toBe('POST_SERVICE_FINALIZED');
+    await service.finalize(BOOKING, { version: first.version }, CS);
+    expect(await conflictCode(service.submitFromTeam(BOOKING, form({ baseVersion: outcomes[0].updatedAt.toISOString() }), DRIVER))).toBe('POST_SERVICE_FINALIZED');
   });
 
   it('refuses when the record changes between the check and the write', async () => {
@@ -167,7 +188,7 @@ describe('WorkService.submitFromTeam', () => {
     (service as any).prisma.workOutcome.findUnique = async (args: any) => {
       const row = await realFind(args);
       const copy = row && { ...row };
-      if (row) row.updatedAt = stamp();
+      if (row && !args.select) row.updatedAt = stamp();
       return copy;
     };
     expect(await conflictCode(service.submitFromTeam(BOOKING, form({ baseVersion: first.version }), DRIVER))).toBe('POST_SERVICE_CHANGED');
@@ -178,8 +199,8 @@ describe('WorkService.teamStatus', () => {
   it("lists the driver's bookings with submitted, finalized and version", async () => {
     const service = setup();
     expect(await service.teamStatus(DRIVER)).toEqual({ items: [{ bookingUuid: BOOKING, submitted: false, finalized: false, version: null }] });
-    await service.submitFromTeam(BOOKING, form(), DRIVER);
-    outcomes[0].postServiceStatus = 'Finalized';
+    const first = await service.submitFromTeam(BOOKING, form(), DRIVER);
+    await service.finalize(BOOKING, { version: first.version }, CS);
     expect(await service.teamStatus(DRIVER)).toEqual({ items: [{ bookingUuid: BOOKING, submitted: true, finalized: true, version: outcomes[0].updatedAt.toISOString() }] });
     expect(await service.teamStatus(OTHER_DRIVER)).toEqual({ items: [] });
   });
@@ -190,10 +211,84 @@ describe('WorkService.upsert (web)', () => {
     await expect(setup().upsert(BOOKING, { status: 'Completed', paymentMethod: 'Cash' }, CS)).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('keeps making the Customer Support user the finalizer and records who saved last', async () => {
+  it('records who saved last, never finalizes, and ignores a sent status', async () => {
     const service = setup();
-    await service.upsert(BOOKING, { status: 'Completed', arrivalTime: '14:00' }, CS);
-    expect(outcomes[0]).toMatchObject({ finalizedBy: CS, lastEditedBy: CS, submittedBy: null });
+    await service.upsert(BOOKING, { status: 'Completed', arrivalTime: '14:00', postServiceStatus: 'Finalized' }, CS);
+    expect(outcomes[0]).toMatchObject({ lastEditedBy: CS, submittedBy: null, finalized: false, finalizedBy: null, postServiceStatus: 'Pending Review' });
+    await service.upsert(BOOKING, { status: 'Completed', arrivalTime: '14:00', issueReported: true, issueDetails: 'Dent' }, CS);
+    expect(outcomes[0]).toMatchObject({ postServiceStatus: 'Issue Reported', finalized: false });
+  });
+});
+
+describe('WorkService.finalize (spec bms/0039)', () => {
+  it('finalizes a submitted record as Completed and records who and when', async () => {
+    const service = setup();
+    const first = await service.submitFromTeam(BOOKING, form(), DRIVER);
+    const answer = await service.finalize(BOOKING, { version: first.version }, CS);
+    expect(outcomes[0]).toMatchObject({ finalized: true, finalizedBy: CS, postServiceStatus: 'Completed' });
+    expect(outcomes[0].finalizedAt).toBeInstanceOf(Date);
+    expect(answer).toMatchObject({ postServiceStatus: 'Completed', finalized: true, finalizedBy: CS });
+  });
+
+  it('keeps Issue Reported on a finalized record with an issue', async () => {
+    const service = setup();
+    const first = await service.submitFromTeam(BOOKING, form({ issueReported: true, issueDetails: 'Scratched cabinet' }), DRIVER);
+    const answer = await service.finalize(BOOKING, { version: first.version }, CS);
+    expect(outcomes[0]).toMatchObject({ finalized: true, finalizedBy: CS, postServiceStatus: 'Issue Reported' });
+    expect(answer).toMatchObject({ postServiceStatus: 'Issue Reported', finalized: true, issueReported: true });
+  });
+
+  it('refuses a second finalize, a CS edit and anything else afterwards', async () => {
+    const service = setup();
+    const first = await service.submitFromTeam(BOOKING, form(), DRIVER);
+    await service.finalize(BOOKING, { version: first.version }, CS);
+    const version = outcomes[0].updatedAt.toISOString();
+    expect(await conflictCode(service.finalize(BOOKING, { version }, OTHER_CS))).toBe('POST_SERVICE_FINALIZED');
+    expect(await conflictCode(service.upsert(BOOKING, { status: 'Completed', arrivalTime: '15:00' }, CS))).toBe('POST_SERVICE_FINALIZED');
+    expect(outcomes[0]).toMatchObject({ arrivalTime: '14:30', finalizedBy: CS });
+  });
+
+  it('refuses a finalize from an outdated view and sends the current record', async () => {
+    const service = setup();
+    const first = await service.submitFromTeam(BOOKING, form(), DRIVER);
+    await service.submitFromTeam(BOOKING, form({ completionNotes: 'Changed', baseVersion: first.version }), DRIVER);
+    try {
+      await service.finalize(BOOKING, { version: first.version }, CS);
+      throw new Error('expected a conflict');
+    } catch (error) {
+      const body = (error as ConflictException).getResponse() as Row;
+      expect(body.code).toBe('POST_SERVICE_CHANGED');
+      expect(body.current).toMatchObject({ completionNotes: 'Changed' });
+    }
+    expect(outcomes[0].finalized).toBe(false);
+  });
+
+  it('refuses a record that was never submitted or is only a draft', async () => {
+    const service = setup();
+    await expect(service.finalize(BOOKING, { version: 'x' }, CS)).rejects.toBeInstanceOf(ConflictException);
+    await service.submitFromTeam(BOOKING, form({ serviceCompleted: false }), DRIVER);
+    await expect(service.finalize(BOOKING, { version: outcomes[0].updatedAt.toISOString() }, CS)).rejects.toBeInstanceOf(ConflictException);
+  });
+});
+
+describe('Add-on pricing (spec bms/0039)', () => {
+  it('prices add-ons from the catalog, matching "20×20×20 Box" to "20x20x20 Box"', async () => {
+    const service = setup();
+    await service.submitFromTeam(BOOKING, form({ addOns: ['20×20×20 Box', 'cling wrap'] }), DRIVER);
+    expect(outcomes[0]).toMatchObject({
+      additionalMaterials: ['20x20x20 Box', 'Cling Wrap'],
+      addOnItems: [{ name: '20x20x20 Box', price: 130 }, { name: 'Cling Wrap', price: 400 }], addOnTotal: 530,
+    });
+  });
+
+  it('keeps the saved price of an add-on after the catalog price changes, and does not read the catalog for it', async () => {
+    const service = setup();
+    const first = await service.submitFromTeam(BOOKING, form({ addOns: ['Cling Wrap'] }), DRIVER);
+    catalog = catalog.map((item) => (item.name === 'Cling Wrap' ? { ...item, price: 450 } : item));
+    const reads = catalogReads;
+    await service.submitFromTeam(BOOKING, form({ addOns: ['Cling Wrap'], baseVersion: first.version }), DRIVER);
+    expect(catalogReads).toBe(reads);
+    expect(outcomes[0]).toMatchObject({ addOnItems: [{ name: 'Cling Wrap', price: 400 }], addOnTotal: 400 });
   });
 });
 

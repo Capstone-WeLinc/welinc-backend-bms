@@ -123,6 +123,12 @@ export class BookingService {
     });
   }
 
+  /** Spec bms/0039: the add-ons a record can have, at their current prices, for completion to price them. */
+  async protectiveMaterials() {
+    const rows = await this.prisma.protectiveMaterial.findMany({ where: { isActive: true }, orderBy: { name: 'asc' } });
+    return rows.map((row) => ({ name: row.name, price: Number(row.price) }));
+  }
+
   /** Spec bms/0038: one booking by its alias (bookingId, unique), so other services needn't read every booking to find it. */
   async byAlias(bookingId: string) {
     const booking = await this.prisma.booking.findUnique({ where: { bookingId } });
