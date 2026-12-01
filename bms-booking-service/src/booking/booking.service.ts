@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
+import { bookingPage, type BookingPageQuery } from './booking-page';
 import { PrismaService } from '../prisma.service';
 import { CustomerNotificationService, type AssignedTeam } from './customer-notification.service';
 import { CreateBookingDto, UpdateBookingDto } from './booking.dto';
@@ -66,6 +67,9 @@ export class BookingService {
   ) {}
 
   list() { return this.prisma.booking.findMany({ orderBy: { createdAt: 'desc' } }); }
+
+  /** Spec bms/0041: one page of the Bookings lists. */
+  page(query: BookingPageQuery) { return bookingPage(this.prisma, query); }
 
   /** Spec bms/0037: bookings changed since an ISO time, for the analytics projection's 10-second runs. */
   changedSince(since: unknown) {
