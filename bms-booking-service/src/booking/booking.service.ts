@@ -67,6 +67,13 @@ export class BookingService {
 
   list() { return this.prisma.booking.findMany({ orderBy: { createdAt: 'desc' } }); }
 
+  /** Spec bms/0037: bookings changed since an ISO time, for the analytics projection's 10-second runs. */
+  changedSince(since: unknown) {
+    const from = typeof since === 'string' ? new Date(since) : new Date(NaN);
+    if (Number.isNaN(from.getTime())) throw new BadRequestException('since must be an ISO date and time');
+    return this.prisma.booking.findMany({ where: { updatedAt: { gte: from } }, orderBy: { createdAt: 'desc' } });
+  }
+
   /** Spec bms/0033: the Admin and CS dashboards' booking figures, counted in the database. */
   dashboard() { return bookingDashboard(this.prisma); }
 

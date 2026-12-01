@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, Query, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, Param, Post, Query, UnauthorizedException } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
 import { PrismaService } from './prisma.service';
 import { CollectionsService } from './collections/collections.service';
@@ -66,9 +66,50 @@ export class InternalCompletionController {
       !timingSafeEqual(Buffer.from(key), Buffer.from(expected))) throw new UnauthorizedException();
     const [work, collections, refunds] = await Promise.all([
       this.prisma.workOutcome.findMany(),
-      this.prisma.collection.findMany({ where: { status: 'VERIFIED' } }),
+      // In creation order: the projection takes a booking's last collection as its payment method (spec bms/0037)
+      this.prisma.collection.findMany({ where: { status: 'VERIFIED' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
       this.prisma.refund.findMany({ where: { projectionState: 'SYNCED' } }),
     ]);
+    return { work, collections, refunds };
+  }
+
+  /**
+   * Spec bms/0037, the analytics projection's 10-second runs: the bookings whose work outcome, verified
+   * payments or refunds changed since an ISO time. Any change to a collection or refund counts, so a
+   * payment that stops being verified is seen too.
+   */
+  @Get('read-model/changes')
+  async readModelChanges(@Headers('x-bms-service-key') key: string, @Query('since') since?: string) {
+    this.authenticate(key);
+    const from = new Date(since ?? '');
+    if (Number.isNaN(from.getTime())) throw new BadRequestException('since must be an ISO date and time');
+    const [work, collections, refunds] = await Promise.all([
+      this.prisma.workOutcome.findMany({ where: { updatedAt: { gte: from } }, select: { bookingUuid: true } }),
+      this.prisma.collection.findMany({ where: { changedAt: { gte: from } }, select: { bookingUuid: true } }),
+      this.prisma.refund.findMany({ where: { changedAt: { gte: from } }, select: { collectionId: true } }),
+    ]);
+    const refunded = refunds.length ? await this.prisma.collection.findMany({
+      where: { id: { in: [...new Set(refunds.map((item) => item.collectionId))] } }, select: { bookingUuid: true },
+    }) : [];
+    return { bookingUuids: [...new Set([...work, ...collections, ...refunded].map((item) => item.bookingUuid))] };
+  }
+
+  /** Spec bms/0037: the read model of up to 1000 bookings (work outcomes, verified collections and their synced refunds). */
+  @Post('read-model/by-bookings')
+  async readModelByBookings(@Body() body: { bookingUuids?: unknown }, @Headers('x-bms-service-key') key: string) {
+    this.authenticate(key);
+    const ids = body?.bookingUuids;
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))) {
+      throw new BadRequestException('bookingUuids must be up to 1000 booking UUIDs');
+    }
+    if (!ids.length) return { work: [], collections: [], refunds: [] };
+    const [work, collections] = await Promise.all([
+      this.prisma.workOutcome.findMany({ where: { bookingUuid: { in: ids as string[] } } }),
+      this.prisma.collection.findMany({ where: { bookingUuid: { in: ids as string[] }, status: 'VERIFIED' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
+    ]);
+    const refunds = collections.length
+      ? await this.prisma.refund.findMany({ where: { collectionId: { in: collections.map((item) => item.id) }, projectionState: 'SYNCED' } })
+      : [];
     return { work, collections, refunds };
   }
 }

@@ -37,6 +37,8 @@ model WorkOutcome {
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
+  // The analytics projection asks for the work outcomes changed since its last run (spec bms/0037)
+  @@index([updatedAt])
   @@map("work_outcomes")
 }
 
@@ -68,10 +70,13 @@ model Collection {
   paymentExpectedVersion Int? @map("payment_expected_version")
   projectionError  String?  @map("projection_error")
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  // Spec bms/0037: set by Prisma on every write, for the analytics projection's "changed since"
+  changedAt        DateTime @default(now()) @updatedAt @map("changed_at") @db.Timestamptz(6)
   refundRequests   RefundRequest[]
 
   @@index([businessDate, status])
   @@index([bookingUuid])
+  @@index([changedAt])
   @@map("collections")
 }
 
@@ -134,10 +139,13 @@ model Refund {
   projectionState String @default("PENDING") @map("projection_state") @db.VarChar(20)
   projectionError String? @map("projection_error")
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  // Spec bms/0037: set by Prisma on every write, for the analytics projection's "changed since"
+  changedAt    DateTime @default(now()) @updatedAt @map("changed_at") @db.Timestamptz(6)
   approvalRequest RefundRequest?
 
   @@index([collectionId])
   @@index([businessDate])
+  @@index([changedAt])
   @@map("refunds")
 }
 

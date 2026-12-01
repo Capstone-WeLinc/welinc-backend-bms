@@ -24,13 +24,25 @@ export async function writeSales(client, rows) {
   const { rows: [table] } = await client.query("SELECT to_regclass('public.bms_sales') IS NOT NULL AS present");
   if (!table.present) return false;
   await client.query('DELETE FROM bms_sales');
-  if (rows.length) {
-    await client.query(
-      `INSERT INTO bms_sales (id, booking_uuid, business_date, method, amount)
-       SELECT * FROM unnest($1::text[], $2::uuid[], $3::text[], $4::text[], $5::numeric[])`,
-      [rows.map((row) => row.id), rows.map((row) => row.bookingUuid), rows.map((row) => row.businessDate),
-        rows.map((row) => row.method), rows.map((row) => (row.cents / 100).toFixed(2))],
-    );
-  }
+  await insertSales(client, rows);
   return true;
+}
+
+/** Spec bms/0037: replaces the sales rows of some bookings only (a "changes" run). Skipped until the table exists. */
+export async function replaceSales(client, bookingUuids, rows) {
+  const { rows: [table] } = await client.query("SELECT to_regclass('public.bms_sales') IS NOT NULL AS present");
+  if (!table.present) return false;
+  await client.query('DELETE FROM bms_sales WHERE booking_uuid = ANY($1::uuid[])', [bookingUuids]);
+  await insertSales(client, rows);
+  return true;
+}
+
+async function insertSales(client, rows) {
+  if (!rows.length) return;
+  await client.query(
+    `INSERT INTO bms_sales (id, booking_uuid, business_date, method, amount)
+     SELECT * FROM unnest($1::text[], $2::uuid[], $3::text[], $4::text[], $5::numeric[])`,
+    [rows.map((row) => row.id), rows.map((row) => row.bookingUuid), rows.map((row) => row.businessDate),
+      rows.map((row) => row.method), rows.map((row) => (row.cents / 100).toFixed(2))],
+  );
 }
