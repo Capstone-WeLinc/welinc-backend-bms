@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
@@ -613,7 +613,11 @@ export class DispatchService {
   jobOrders() { return this.prisma.dispatchJobOrder.findMany({ orderBy: { createdAt: 'desc' } }); }
 
   private async formatJobOrder(item: Awaited<ReturnType<DispatchService['jobOrder']>>) {
-    const booking = await this.bookings.get(item.bookingUuid);
+    return this.withBooking(item, await this.bookings.get(item.bookingUuid));
+  }
+
+  /** A job order as the web shows it: its booking number and the booking's amount. */
+  private withBooking(item: Awaited<ReturnType<DispatchService['jobOrder']>>, booking: Pick<BookingRecord, 'bookingNo' | 'amount'>) {
     return {
       ...item, bookingId: item.bookingIdAlias, bookingNo: booking.bookingNo,
       totalAmount: `₱${Number(booking.amount ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
@@ -634,9 +638,16 @@ export class DispatchService {
       select: { bookingUuid: true },
     });
     const assignedBookingUuids = new Set(completeAssignments.map((item) => item.bookingUuid));
-    return Promise.all(items
-      .filter((item) => assignedBookingUuids.has(item.bookingUuid))
-      .map((item) => this.formatJobOrder(item)));
+    const listed = items.filter((item) => assignedBookingUuids.has(item.bookingUuid));
+    // Spec bms/0035: every listed job order's booking in one batched lookup (by-ids, 500 a call),
+    // not one call per job order, which used up the booking service's database connections.
+    const bookings = new Map((await this.bookings.byIds(listed.map((item) => item.bookingUuid))).map((booking) => [booking.id, booking]));
+    return listed.map((item) => {
+      const booking = bookings.get(item.bookingUuid);
+      // As before, a job order whose booking is gone fails the list rather than showing without one.
+      if (!booking) throw new ServiceUnavailableException(`Booking service returned 404: booking ${item.bookingUuid} not found`);
+      return this.withBooking(item, booking);
+    });
   }
 
   async assignedBookings() {
