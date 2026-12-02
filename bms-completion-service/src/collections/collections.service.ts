@@ -6,6 +6,7 @@ import { BookingClient } from '../booking-client.service';
 import { DispatchClient } from '../dispatch-client.service';
 import { queueNotifications } from '../notifications/notification-outbox';
 import { collectionDecidedNotices, collectionSubmittedNotices, refundDecidedNotices, refundSubmittedNotices } from '../notifications/completion-notices';
+import { salesCountSql, salesDate, salesPageSql, salesYearSql, type SalesKey, type SalesMonth, type SalesRange } from './sales-queries';
 
 const METHODS = ['Cash', 'BDO', 'GCash', 'Xendit'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -651,19 +652,79 @@ export class CollectionsService {
   }
 
   async sales(submittedOnly = false, completedOnly = false) {
-    let collections = await this.prisma.collection.findMany({ where: { status: 'VERIFIED' }, orderBy: { collectedAt: 'desc' } });
+    return (await this.salesRows({}, completedOnly)).filter((row) => !submittedOnly || row.reportStatus === 'Submitted');
+  }
+
+  /** Spec bms/0043: the sales rows dated from..to (both included), in the whole list's order. */
+  async salesRange(from: unknown, to: unknown, completedOnly = false) {
+    return this.salesRows({ from: salesDate(from, 'from'), to: salesDate(to, 'to') }, completedOnly);
+  }
+
+  /** Spec bms/0043: one page of the sales list (CS Daily Sales), with the whole list's count. */
+  async salesPage(offset: number, limit: number | 'all', completedOnly = false) {
+    const [keys, [{ total }]] = await Promise.all([
+      this.prisma.$queryRaw<SalesKey[]>(salesPageSql(completedOnly, offset, limit)),
+      this.prisma.$queryRaw<Array<{ total: number }>>(salesCountSql(completedOnly)),
+    ]);
+    const ids = [...new Set(keys.map((key) => key.collection_id))];
+    const refundIds = keys.flatMap((key) => key.refund_id ? [key.refund_id] : []);
+    const [collections, refunds] = await Promise.all([
+      ids.length ? this.prisma.collection.findMany({ where: { id: { in: ids } } }) : [],
+      refundIds.length ? this.prisma.refund.findMany({ where: { id: { in: refundIds } } }) : [],
+    ]);
+    const collection = new Map(collections.map((item) => [item.id, item]));
+    const refund = new Map(refunds.map((item) => [item.id, item]));
+    const items = keys.map((key) => {
+      const original = collection.get(key.collection_id)!;
+      const item = key.refund_id ? refund.get(key.refund_id)! : null;
+      return item ? this.saleRow(original, -cents(item.amount), true, item.id, item.businessDate, item.reason) : this.saleRow(original, cents(original.amount), true);
+    });
+    return { items, total, offset, limit };
+  }
+
+  /** Spec bms/0043: the Admin Sales Report's Yearly view, each month's trips and money counted in the database. */
+  async salesYear(year: unknown) {
+    if (typeof year !== 'string' || !/^\d{4}$/.test(year)) throw new BadRequestException('year must be four digits');
+    const found = new Map((await this.prisma.$queryRaw<SalesMonth[]>(salesYearSql(year))).map((row) => [row.month, row]));
+    const peso = (value: bigint | undefined) => Number(value ?? 0n) / 100;
+    const months = Array.from({ length: 12 }, (_, index) => {
+      const month = String(index + 1).padStart(2, '0');
+      const row = found.get(month);
+      return { month, inHouse: row?.in_house ?? 0, subcontract: row?.subcontract ?? 0, cash: peso(row?.cash), bdo: peso(row?.bdo),
+        gcash: peso(row?.gcash), xendit: peso(row?.xendit), totalSales: peso(row?.total) };
+    });
+    const sum = (field: 'cash' | 'bdo' | 'gcash' | 'xendit' | 'total') => peso([...found.values()].reduce((total, row) => total + BigInt(row[field]), 0n));
+    const count = (field: 'in_house' | 'subcontract') => [...found.values()].reduce((total, row) => total + row[field], 0);
+    return { year, months, total: { inHouse: count('in_house'), subcontract: count('subcontract'), cash: sum('cash'), bdo: sum('bdo'),
+      gcash: sum('gcash'), xendit: sum('xendit'), totalSales: sum('total') } };
+  }
+
+  /**
+   * The sales rows (every one, or those dated in a range), newest date first: verified collections
+   * newest first, then refunds newest first. A refund counts when its collection is verified (and
+   * completed, with completedOnly), whatever that collection's own date.
+   */
+  private async salesRows(range: SalesRange, completedOnly: boolean) {
+    const businessDate = range.from !== undefined || range.to !== undefined
+      ? { ...(range.from !== undefined && { gte: range.from }), ...(range.to !== undefined && { lte: range.to }) } : undefined;
+    let collections = await this.prisma.collection.findMany({ where: { status: 'VERIFIED', ...(businessDate && { businessDate }) }, orderBy: { collectedAt: 'desc' } });
+    const refunds = await this.prisma.refund.findMany({ where: { projectionState: 'SYNCED', ...(businessDate && { businessDate }) }, orderBy: { refundedAt: 'desc' } });
+    const loaded = new Set(collections.map((item) => item.id));
+    const elsewhere = [...new Set(refunds.map((item) => item.collectionId).filter((id) => !loaded.has(id)))];
+    let originals = elsewhere.length ? await this.prisma.collection.findMany({ where: { id: { in: elsewhere }, status: 'VERIFIED' } }) : [];
     if (completedOnly) {
-      const completed = await this.completedBookingUuids([...new Set(collections.map((item) => item.bookingUuid))]);
+      const completed = await this.completedBookingUuids([...new Set([...collections, ...originals].map((item) => item.bookingUuid))]);
       collections = collections.filter((item) => completed.has(item.bookingUuid));
+      originals = originals.filter((item) => completed.has(item.bookingUuid));
     }
-    const refunds = await this.prisma.refund.findMany({ where: { projectionState: 'SYNCED' }, orderBy: { refundedAt: 'desc' } });
+    const byId = new Map([...collections, ...originals].map((item) => [item.id, item]));
     // Collections now reach Admin only through the CS Submit step, so every verified one is a submitted sale.
     const rows = collections.map((item) => this.saleRow(item, cents(item.amount), true));
     for (const refund of refunds) {
-      const original = collections.find((item) => item.id === refund.collectionId);
+      const original = byId.get(refund.collectionId);
       if (original) rows.push(this.saleRow(original, -cents(refund.amount), true, refund.id, refund.businessDate, refund.reason));
     }
-    return rows.filter((row) => !submittedOnly || row.reportStatus === 'Submitted').sort((a, b) => b.date.localeCompare(a.date));
+    return rows.sort((a, b) => b.date.localeCompare(a.date));
   }
 
   private saleRow(item: { id: string; bookingIdAlias: string; bookingNo: string; clientName: string; method: string; reference: string; businessDate: string;
@@ -711,7 +772,7 @@ export class CollectionsService {
   }
 
   async summary(date = manilaDate(new Date()), completedOnly = false) {
-    const rows = (await this.sales(false, completedOnly)).filter((item) => item.date === date);
+    const rows = await this.salesRows({ from: date, to: date }, completedOnly);
     const sum = (field: 'cashPayment' | 'bdoPayment' | 'gcashPayment' | 'xenditPayment' | 'totalDailySales') =>
       money(rows.reduce((total, item) => total + Math.round(Number(item[field].replace(/[^0-9.-]/g, '')) * 100), 0) / 100);
     return { date, totalInHouse: rows.filter((item) => item.type === 'Inhouse' && !item.totalDailySales.includes('₱-')).length,
