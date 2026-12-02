@@ -150,14 +150,21 @@ export class DispatchService {
     };
   }
 
+  /**
+   * The schedule list: bookings For Plotting, Rescheduled or Assigned, newest first, with their confirmed
+   * assignment. Spec bms/0042: booking sends only those bookings and only their assignments are read,
+   * instead of every booking and every confirmed assignment.
+   */
   async schedules() {
-    const [bookings, assignments, vehicles, drivers, helpers] = await Promise.all([
-      this.bookings.list(), this.prisma.dispatchAssignment.findMany({ where: { state: 'CONFIRMED' } }),
+    const [bookings, vehicles, drivers, helpers] = await Promise.all([
+      this.bookings.search({ statuses: SCHEDULE_STATUSES, newestFirst: true }),
       this.fleet.vehicles(), this.fleet.drivers(), this.fleet.helpers(),
     ]);
+    const assignments = bookings.length
+      ? await this.prisma.dispatchAssignment.findMany({ where: { bookingUuid: { in: bookings.map((item) => item.id) }, state: 'CONFIRMED' } })
+      : [];
     const byBooking = new Map(assignments.map((item) => [item.bookingUuid, item]));
-    return bookings.filter((item) => SCHEDULE_STATUSES.includes(item.status))
-      .map((item) => this.formatSchedule(item, byBooking.get(item.id), { vehicles, drivers, helpers }));
+    return bookings.map((item) => this.formatSchedule(item, byBooking.get(item.id), { vehicles, drivers, helpers }));
   }
 
   /**
@@ -650,7 +657,59 @@ export class DispatchService {
     });
   }
 
-  async assignedBookings() {
+  /**
+   * Spec bms/0042: one page of the Job Order list with its search, status filter and three counts. It
+   * lists what the full list (legacyJobOrders) lists: job orders on a complete confirmed assignment,
+   * newest first, each with its booking number and amount from booking. Each shown row also carries
+   * its whole booking, which the page used to find in the full booking list.
+   * The page's rules (OperationsJobOrder.tsx with normalizeApiJobOrders): Distributed is the status
+   * "distributed" in any case and everything else is Pending; the search matches the job order number
+   * (or id), the client or the booking number, as typed, ignoring case.
+   */
+  async jobOrderPage(query: { search: string; status: 'All' | 'Pending' | 'Distributed'; page: number; pageSize: number | 'all' }) {
+    const listed = await this.prisma.$queryRaw<Array<{ id: string; jobOrderNo: string; bookingUuid: string; bookingIdAlias: string; client: string; status: string }>>`
+      SELECT jo.id::text AS id, jo.job_order_no AS "jobOrderNo", jo.booking_uuid::text AS "bookingUuid", jo.booking_id_alias AS "bookingIdAlias",
+        jo.client, jo.status
+      FROM dispatch_job_orders jo
+      WHERE EXISTS (SELECT 1 FROM dispatch_assignments a WHERE a.booking_uuid = jo.booking_uuid AND a.state = 'CONFIRMED'
+        AND cardinality(a.helper_ids) > 0 AND (a.delivery_type = 'Subcon' OR a.driver_id IS NOT NULL))
+      ORDER BY jo.created_at DESC`;
+    const summaries = new Map((await this.bookings.summaries(listed.map((row) => row.bookingUuid))).map((row) => [row.id, row]));
+    // As the full list did, a job order whose booking is gone fails the list rather than showing without one
+    const missing = listed.find((row) => !summaries.has(row.bookingUuid));
+    if (missing) throw new ServiceUnavailableException(`Booking service returned 404: booking ${missing.bookingUuid} not found`);
+    const rows = listed.map((row) => ({ ...row, bookingNo: summaries.get(row.bookingUuid)!.bookingNo, bookingStatus: summaries.get(row.bookingUuid)!.status,
+      shownStatus: String(row.status || '').toLowerCase() === 'distributed' ? 'Distributed' : 'Pending' }));
+    const counts = {
+      total: rows.length,
+      pending: rows.filter((row) => row.shownStatus === 'Pending').length,
+      distributed: rows.filter((row) => row.shownStatus === 'Distributed').length,
+    };
+    const q = query.search.toLowerCase();
+    const filtered = rows.filter((row) => ((row.jobOrderNo || row.id).toLowerCase().includes(q) || (row.client || '').toLowerCase().includes(q)
+      || (row.bookingNo ?? '').toLowerCase().includes(q)) && (query.status === 'All' || row.shownStatus === query.status));
+    const size = query.pageSize === 'all' ? Math.max(1, filtered.length) : query.pageSize;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / size));
+    const page = Math.min(query.page, totalPages);
+    const shown = filtered.slice((page - 1) * size, page * size);
+    const [orders, bookings] = await Promise.all([
+      shown.length ? this.prisma.dispatchJobOrder.findMany({ where: { id: { in: shown.map((row) => row.id) } } }) : Promise.resolve([]),
+      this.bookings.byIds(shown.map((row) => row.bookingUuid)),
+    ]);
+    const orderById = new Map(orders.map((order) => [order.id, order]));
+    const bookingById = new Map(bookings.map((booking) => [booking.id, booking]));
+    const items = shown.map((row) => {
+      const booking = bookingById.get(row.bookingUuid);
+      if (!booking) throw new ServiceUnavailableException(`Booking service returned 404: booking ${row.bookingUuid} not found`);
+      return { ...this.withBooking(orderById.get(row.id)!, booking), booking };
+    });
+    // The bookings that still take a job order (For Plotting, Rescheduled, Assigned) and already have one,
+    // so the "Distribute job order" dialog leaves them out, as it did with the whole list
+    const openWithJobOrder = rows.filter((row) => SCHEDULE_STATUSES.includes(row.bookingStatus)).map((row) => row.bookingIdAlias);
+    return { items, total: filtered.length, page, pageSize: query.pageSize, counts, openWithJobOrder };
+  }
+
+    async assignedBookings() {
     return (await this.schedules()).filter((item) =>
       item.status === 'Assigned' && item.helperIds.length > 0 && item.assignedHelpers.length > 0 &&
       (item.deliveryType === 'Subcon' || (Boolean(item.driverId) && Boolean(item.assignedDriver))),

@@ -68,17 +68,30 @@ export async function bookingDashboard(prisma: PrismaService, now = new Date()) 
  * Spec bms/0033: bookings by status within a service date range, for another BMS service. A range
  * end is required, so the answer can never be every booking ever.
  */
-export function searchBookings(prisma: PrismaService, input: { statuses?: unknown; dateFrom?: unknown; dateTo?: unknown }) {
-  const { statuses, dateFrom, dateTo } = input ?? {};
+/** Statuses a booking can still leave (not Completed or Cancelled): too few to need a date range (spec bms/0042). */
+const OPEN_STATUSES = ['For Plotting', 'For Verification', 'Assigned', 'Rescheduled', 'Discrepancy', 'For Correction', 'Confirmed', 'Scheduled'];
+
+/**
+ * Bookings with these statuses, within a date range. Spec bms/0042: the range may be left out when every
+ * status asked for is an open one (OPEN_STATUSES), as those don't grow with the history; and
+ * `newestFirst` lists them as GET /booking does (dispatch's schedule list), instead of by date.
+ */
+export function searchBookings(prisma: PrismaService, input: { statuses?: unknown; dateFrom?: unknown; dateTo?: unknown; newestFirst?: unknown }) {
+  const { statuses, dateFrom, dateTo, newestFirst } = input ?? {};
   if (!Array.isArray(statuses) || !statuses.length || statuses.length > 20 || !statuses.every((status) => typeof status === 'string' && status.length <= 40)) {
     throw new BadRequestException('statuses must be 1 to 20 booking statuses');
   }
   for (const value of [dateFrom, dateTo]) {
     if (value !== undefined && (typeof value !== 'string' || !DATE.test(value))) throw new BadRequestException('Dates must be YYYY-MM-DD');
   }
-  if (dateTo === undefined) throw new BadRequestException('dateTo is required');
+  if (dateTo === undefined && (dateFrom !== undefined || !(statuses as string[]).every((status) => OPEN_STATUSES.includes(status)))) {
+    throw new BadRequestException('dateTo is required unless only open statuses are asked for');
+  }
   return prisma.booking.findMany({
-    where: { status: { in: statuses as string[] }, date: { ...(dateFrom !== undefined && { gte: dateFrom as string }), lte: dateTo as string } },
-    orderBy: { date: 'asc' },
+    where: {
+      status: { in: statuses as string[] },
+      ...(dateTo !== undefined && { date: { ...(dateFrom !== undefined && { gte: dateFrom as string }), lte: dateTo as string } }),
+    },
+    orderBy: newestFirst === true ? { createdAt: 'desc' } : { date: 'asc' },
   });
 }

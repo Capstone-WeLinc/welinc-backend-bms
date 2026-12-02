@@ -82,7 +82,7 @@ export class BookingService {
   dashboard() { return bookingDashboard(this.prisma); }
 
   /** Spec bms/0033: bookings by status within a date range, for another BMS service. */
-  search(input: { statuses?: unknown; dateFrom?: unknown; dateTo?: unknown }) { return searchBookings(this.prisma, input); }
+  search(input: { statuses?: unknown; dateFrom?: unknown; dateTo?: unknown; newestFirst?: unknown }) { return searchBookings(this.prisma, input); }
 
   /** Only the bookings another BMS service shows (spec bms/0032), never the whole table. */
   byIds(ids: unknown) {

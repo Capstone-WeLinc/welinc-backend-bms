@@ -22,6 +22,9 @@ export class WorkController {
   @Get('pending') @BmsRoles('ADMIN') pending() { return this.work.pending(); }
   // Spec bms/0033: the dashboards' counts; declared before `:id`
   @Get('dashboard') dashboard() { return this.work.dashboard(); }
+  /** Spec bms/0042: the post-service rows of up to 1000 bookings (the Job Order page's shown rows). */
+  @Post('for-bookings') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS')
+  forBookings(@Body() body: { bookingUuids?: unknown }) { return this.work.forBookings(body?.bookingUuids); }
   /** Spec bms/0038: one page of the Admin (rules=admin) or CS (rules=cs) Post-Service list. Before `:id`. */
   @Get('page') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS')
   page(@Query() query: Record<string, string | undefined>) { return this.work.page(postServicePageQuery(query)); }

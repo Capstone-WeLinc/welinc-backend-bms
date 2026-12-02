@@ -158,6 +158,32 @@ export class WorkService {
   }
 
   /**
+   * Spec bms/0042: the rows list() would give for these bookings only (ready in dispatch, report
+   * submitted, not cancelled), for the Job Order page's amounts and payment status, one page at a time.
+   */
+  async forBookings(ids: unknown) {
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))) {
+      throw new BadRequestException('bookingUuids must be up to 1000 booking UUIDs');
+    }
+    if (!ids.length) return [];
+    const [bookings, readyUuids, submittedWork] = await Promise.all([
+      this.bookings.byIds(ids as string[]),
+      this.dispatch.postServiceReadyBookingUuids(ids as string[]),
+      this.prisma.workOutcome.findMany({
+        where: { bookingUuid: { in: ids as string[] }, status: 'COMPLETED', arrivalTime: { not: null } },
+        select: { bookingUuid: true, arrivalTime: true, issueReported: true, issueDetails: true },
+      }),
+    ]);
+    const ready = new Set(readyUuids);
+    const submitted = new Set(submittedWork
+      .filter((work) => work.arrivalTime?.trim() && (!work.issueReported || work.issueDetails?.trim()))
+      .map((work) => work.bookingUuid));
+    return this.formatMany(bookings.filter((item) =>
+      ready.has(item.id) && submitted.has(item.id) && !this.isCancelled(item),
+    ));
+  }
+
+  /**
    * Spec bms/0038: one page of the Admin or CS Post-Service list, with its tab, search and date
    * filters and its four counts, done on the server with each page's own rules (rules=admin|cs).
    * The list is the same as list(): ready in dispatch, report submitted, not cancelled, newest
