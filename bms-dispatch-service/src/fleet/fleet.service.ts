@@ -2,6 +2,7 @@ import { DirectoryClient } from '../auth/directory.client';
 import { accountFields, linkedCrew } from './crew-roster';
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { CrewLeaveService } from '../crew-leave/crew-leave.service';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
 import { BookingClient } from '../booking-client.service';
 import { FLEET_PROVIDER, type FleetProvider } from './fleet-provider';
@@ -66,6 +67,69 @@ function optionalDate(value: unknown, name: string) {
   return date;
 }
 
+/** One assignment as the availability page reads it (spec bms/0032). */
+type AvailabilityAssignment = {
+  bookingUuid: string; serviceDate: string; dispatchTime: string | null;
+  vehicleId: string | null; driverId: string | null; helperIds: string[];
+};
+
+/** The availability page's search and filters (spec bms/0032). */
+export type AvailabilityQuery = { page: number; pageSize: number; search: string; status: string; garage: string; type: string };
+
+const DISPLAY_STATUSES = ['Available', 'Assigned', 'Under Maintenance', 'Under Repair'];
+
+/** Reads `?page=&pageSize=&search=&status=&garage=&type=`; "All" or empty means no filter. */
+export function parseAvailabilityQuery(query: Record<string, string | undefined>): AvailabilityQuery {
+  const page = Number(query.page ?? 1);
+  const pageSize = Number(query.pageSize ?? 12);
+  if (!Number.isInteger(page) || page < 1 || page > 10_000) throw new BadRequestException('Invalid page');
+  if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 48) throw new BadRequestException('Invalid pageSize');
+  const text = (value: string | undefined, name: string) => {
+    const result = value ?? '';
+    if (result.length > 100) throw new BadRequestException(`Invalid ${name}`);
+    return result;
+  };
+  const status = text(query.status, 'status').trim() || 'All';
+  if (status !== 'All' && !DISPLAY_STATUSES.includes(status)) throw new BadRequestException('Invalid status');
+  return {
+    page, pageSize, search: text(query.search, 'search').toLowerCase(), status,
+    garage: text(query.garage, 'garage').trim() || 'All', type: text(query.type, 'type').trim() || 'All',
+  };
+}
+
+/** The status a card shows, by the page's rule: "Assigned" means booked today. */
+export function displayVehicleStatus(status: unknown, isAssigned: boolean): string {
+  switch (status) {
+    case 'UNDER_MAINTENANCE': case 'Under Maintenance': return 'Under Maintenance';
+    case 'UNDER_REPAIR': case 'Under Repair': return 'Under Repair';
+    case 'IN_TRANSIT': case 'In Transit': return 'Assigned';
+    default: return isAssigned ? 'Assigned' : 'Available';
+  }
+}
+
+/** The truck type the page filters by: its type id, else its type, else "Truck". */
+function availabilityType(vehicle: { truckTypeId?: string | null; type?: string | null }) {
+  return vehicle.truckTypeId || vehicle.type || 'Truck';
+}
+
+/** The page's search and filters, the same fields and rules it applied itself before spec bms/0032. */
+export function matchesAvailabilityQuery(
+  base: { vehicle: Record<string, any>; driver: { name: string } | null; helpers: Array<{ name: string }> },
+  query: AvailabilityQuery,
+): boolean {
+  const { vehicle } = base;
+  const plate = vehicle.plateNumber || vehicle.plate || '—';
+  const searched = [
+    plate, vehicle.alias || plate, vehicle.type || 'Truck', vehicle.brand, vehicle.model,
+    [vehicle.brand, vehicle.model].filter(Boolean).join(' ') || '-',
+    base.driver?.name || '', ...base.helpers.map((helper) => helper.name), vehicle.garage || '',
+  ].some((value) => String(value || '').toLowerCase().includes(query.search));
+  return searched
+    && (query.status === 'All' || displayVehicleStatus(vehicle.status, Boolean(vehicle.isAssigned)) === query.status)
+    && (query.garage === 'All' || String(vehicle.garage || '').trim() === query.garage)
+    && (query.type === 'All' || String(availabilityType(vehicle)).trim() === query.type);
+}
+
 @Injectable()
 export class FleetService {
   constructor(
@@ -94,46 +158,86 @@ export class FleetService {
     return rows.map((vehicle) => ({ ...vehicle, isAssigned: assigned.has(String(vehicle.id)) }));
   }
 
-  /** View-only inventory from VMMS, enriched with BMS assignment details. */
-  async vehicleAvailability() {
-    const [vehicles, assignments, bookings, drivers, helpers] = await Promise.all([
-      this.vehicles(),
+  /**
+   * Each truck's assignments that matter on the availability page (spec bms/0032): today onward,
+   * plus its latest one before today for a truck with nothing ahead. Filtered in the database, so a
+   * year of finished jobs is never read.
+   */
+  private async availabilityAssignments(today: string, vehicleId?: string) {
+    const [upcoming, latestPast] = await Promise.all([
       this.prisma.dispatchAssignment.findMany({
-        where: { state: 'CONFIRMED', vehicleId: { not: null } },
+        where: { state: 'CONFIRMED', vehicleId: vehicleId ?? { not: null }, serviceDate: { gte: today } },
         orderBy: [{ serviceDate: 'asc' }, { dispatchTime: 'asc' }],
+        select: { bookingUuid: true, serviceDate: true, dispatchTime: true, vehicleId: true, driverId: true, helperIds: true },
       }),
-      this.bookings.list(),
+      // DESC puts a missing time first, as the old ascending list's last row did
+      this.prisma.$queryRaw<AvailabilityAssignment[]>`
+        SELECT DISTINCT ON (vehicle_id)
+          booking_uuid::text AS "bookingUuid", service_date AS "serviceDate", dispatch_time AS "dispatchTime",
+          vehicle_id::text AS "vehicleId", driver_id::text AS "driverId", helper_ids AS "helperIds"
+        FROM dispatch_assignments
+        WHERE state = 'CONFIRMED' AND vehicle_id IS NOT NULL AND service_date < ${today}
+          ${vehicleId ? Prisma.sql`AND vehicle_id = ${vehicleId}::uuid` : Prisma.empty}
+        ORDER BY vehicle_id, service_date DESC, dispatch_time DESC`,
+    ]);
+    return { upcoming: upcoming as AvailabilityAssignment[], latestPast };
+  }
+
+  /** The availability rows without any booking details yet: enough to search, filter and page. */
+  private async availabilityBase(vehicleId?: string) {
+    const today = manilaToday();
+    const [allVehicles, { upcoming, latestPast }, drivers, helpers] = await Promise.all([
+      this.vehicles(),
+      this.availabilityAssignments(today, vehicleId),
       this.provider.drivers(),
       this.helpers(),
     ]);
-    const bookingById = new Map(bookings.map((booking) => [booking.id, booking]));
-    const jobOrders = await this.prisma.dispatchJobOrder.findMany({
-      where: { bookingUuid: { in: assignments.map((item) => item.bookingUuid) } },
-      select: { bookingUuid: true, jobOrderNo: true },
-    });
-    const jobOrderByBooking = new Map(jobOrders.map((item) => [item.bookingUuid, item.jobOrderNo]));
+    const vehicles = vehicleId ? allVehicles.filter((vehicle) => vehicle.id === vehicleId) : allVehicles;
+    const upcomingByVehicle = new Map<string, AvailabilityAssignment[]>();
+    for (const item of upcoming) upcomingByVehicle.set(item.vehicleId!, [...(upcomingByVehicle.get(item.vehicleId!) ?? []), item]);
+    const pastByVehicle = new Map(latestPast.map((item) => [item.vehicleId!, item]));
     const driverById = new Map(drivers.map((item) => [item.id, item]));
     const helperById = new Map(helpers.map((item) => [item.id, item]));
-    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
 
-    const realRows = vehicles.map((vehicle) => {
-      const vehicleAssignments = assignments.filter((item) => item.vehicleId === vehicle.id);
-      const primary = vehicleAssignments.find((item) => item.serviceDate >= today) ?? vehicleAssignments.at(-1);
-      const currentBooking = primary ? bookingById.get(primary.bookingUuid) : undefined;
+    return vehicles.map((vehicle) => {
+      const ahead = upcomingByVehicle.get(vehicle.id) ?? [];
+      const primary = ahead[0] ?? pastByVehicle.get(vehicle.id);
       const driver = primary?.driverId ? driverById.get(primary.driverId) : undefined;
       const assignedDriver = driver ?? (vehicle.driverId ? driverById.get(vehicle.driverId) : undefined);
       const assignedHelpers = primary ? primary.helperIds.map((id) => helperById.get(id)).filter(Boolean) : [];
-      const upcomingSchedule = vehicleAssignments
-        .filter((item) => item.serviceDate >= today && item.bookingUuid !== primary?.bookingUuid)
-        .map((item) => {
-          const booking = bookingById.get(item.bookingUuid);
-          return {
-            date: item.serviceDate,
-            time: item.dispatchTime ?? booking?.preferredTime ?? '',
-            bookingNumber: booking?.bookingNo ?? booking?.bookingId ?? '—',
-            locationCode: ((booking as any)?.deliveryLocation ?? '').split(/[—–-]/, 1)[0].trim() || '—',
-          };
-        });
+      return {
+        vehicle,
+        primary,
+        upcoming: ahead.filter((item) => item.bookingUuid !== primary?.bookingUuid),
+        driver: assignedDriver ? { id: assignedDriver.id, name: assignedDriver.fullName } : null,
+        helpers: assignedHelpers.map((helper) => ({ id: helper!.id, name: helper!.fullName })),
+      };
+    });
+  }
+
+  /** The full rows, reading only the bookings these trucks show (spec bms/0032). */
+  private async availabilityRows(bases: Awaited<ReturnType<FleetService['availabilityBase']>>) {
+    const primaryIds = bases.flatMap((base) => (base.primary ? [base.primary.bookingUuid] : []));
+    const [bookings, jobOrders] = await Promise.all([
+      this.bookings.byIds([...primaryIds, ...bases.flatMap((base) => base.upcoming.map((item) => item.bookingUuid))]),
+      primaryIds.length
+        ? this.prisma.dispatchJobOrder.findMany({ where: { bookingUuid: { in: primaryIds } }, select: { bookingUuid: true, jobOrderNo: true } })
+        : Promise.resolve([]),
+    ]);
+    const bookingById = new Map(bookings.map((booking) => [booking.id, booking]));
+    const jobOrderByBooking = new Map(jobOrders.map((item) => [item.bookingUuid, item.jobOrderNo]));
+
+    return bases.map(({ vehicle, primary, upcoming, driver, helpers }) => {
+      const currentBooking = primary ? bookingById.get(primary.bookingUuid) : undefined;
+      const upcomingSchedule = upcoming.map((item) => {
+        const booking = bookingById.get(item.bookingUuid);
+        return {
+          date: item.serviceDate,
+          time: item.dispatchTime ?? booking?.preferredTime ?? '',
+          bookingNumber: booking?.bookingNo ?? booking?.bookingId ?? '—',
+          locationCode: ((booking as any)?.deliveryLocation ?? '').split(/[—–-]/, 1)[0].trim() || '—',
+        };
+      });
       return {
         ...vehicle,
         truckTypeId: vehicle.truckTypeId || vehicle.type || '',
@@ -141,8 +245,8 @@ export class FleetService {
         dimensions: vehicleDimensions(vehicle.truckTypeId || vehicle.type),
         requiredHelpersMin: vehicle.requiredHelpers,
         requiredHelpersMax: vehicle.requiredHelpers,
-        driver: assignedDriver ? { id: assignedDriver.id, name: assignedDriver.fullName } : null,
-        helpers: assignedHelpers.map((helper) => ({ id: helper!.id, name: helper!.fullName })),
+        driver,
+        helpers,
         currentAssignment: primary && currentBooking ? {
           bookingNumber: currentBooking.bookingNo || currentBooking.bookingId,
           jobOrderNumber: jobOrderByBooking.get(primary.bookingUuid) ?? null,
@@ -161,8 +265,11 @@ export class FleetService {
         } : null,
       };
     });
+  }
 
-    return realRows;
+  /** View-only inventory from VMMS, enriched with BMS assignment details. */
+  async vehicleAvailability() {
+    return this.availabilityRows(await this.availabilityBase());
   }
 
   /** The availability page's list with where it came from, for the "VMMS offline" note (spec bms/0026). */
@@ -171,8 +278,31 @@ export class FleetService {
     return { vehicles, fleet: this.provider.fleetSource() };
   }
 
+  /**
+   * One page of the availability list (spec bms/0032): the page's search and filters are applied
+   * here, by the same rules the page used, and only that page's trucks read their bookings. The
+   * garage and type lists cover the whole fleet, for the filter menus.
+   */
+  async vehicleAvailabilityPage(query: AvailabilityQuery) {
+    const bases = await this.availabilityBase();
+    const matching = bases.filter((base) => matchesAvailabilityQuery(base, query));
+    const pageCount = Math.max(1, Math.ceil(matching.length / query.pageSize));
+    const page = Math.min(query.page, pageCount);
+    const slice = matching.slice((page - 1) * query.pageSize, page * query.pageSize);
+    return {
+      vehicles: await this.availabilityRows(slice),
+      fleet: this.provider.fleetSource(),
+      total: matching.length,
+      page,
+      pageSize: query.pageSize,
+      garages: bases.map(({ vehicle }) => vehicle.garage || ''),
+      types: bases.map(({ vehicle }) => availabilityType(vehicle)),
+    };
+  }
+
   async vehicleAvailabilityDetails(id: string) {
-    const vehicle = (await this.vehicleAvailability()).find((item) => item.id === id);
+    if (!uuid.test(id)) throw new NotFoundException('Vehicle not found');
+    const [vehicle] = await this.availabilityRows(await this.availabilityBase(id));
     if (!vehicle) throw new NotFoundException('Vehicle not found');
     return vehicle;
   }

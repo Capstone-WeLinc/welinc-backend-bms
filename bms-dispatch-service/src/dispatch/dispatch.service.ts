@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
@@ -19,6 +19,26 @@ function requireUuid(value: string) {
 /** Today's date in Manila as YYYY-MM-DD, the same calendar the bookings use. */
 function manilaToday() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+
+/** The booking statuses the schedule list shows. */
+const SCHEDULE_STATUSES = ['For Plotting', 'Rescheduled', 'Assigned'];
+/** Operations' "Next 7 days" and the job orders shown on the dashboard (spec bms/0033). */
+const DASHBOARD_UPCOMING_DAYS = 7;
+const DASHBOARD_JOB_ORDERS = 5;
+
+function addDateDays(dateKey: string, days: number) {
+  const [year, month, day] = dateKey.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+/** Two calendar days, YYYY-MM-DD, the first on or before the second (spec bms/0034). */
+function dayRange(from: unknown, to: unknown) {
+  const valid = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+    && addDateDays(value, 0) === value;
+  if (!valid(from) || !valid(to)) throw new BadRequestException('from and to must be dates like 2026-11-10');
+  if (from > to) throw new BadRequestException('from must be on or before to');
+  return { from, to };
 }
 
 /**
@@ -130,14 +150,94 @@ export class DispatchService {
     };
   }
 
+  /**
+   * The schedule list: bookings For Plotting, Rescheduled or Assigned, newest first, with their confirmed
+   * assignment. Spec bms/0042: booking sends only those bookings and only their assignments are read,
+   * instead of every booking and every confirmed assignment.
+   */
   async schedules() {
-    const [bookings, assignments, vehicles, drivers, helpers] = await Promise.all([
-      this.bookings.list(), this.prisma.dispatchAssignment.findMany({ where: { state: 'CONFIRMED' } }),
+    const [bookings, vehicles, drivers, helpers] = await Promise.all([
+      this.bookings.search({ statuses: SCHEDULE_STATUSES, newestFirst: true }),
       this.fleet.vehicles(), this.fleet.drivers(), this.fleet.helpers(),
     ]);
+    const assignments = bookings.length
+      ? await this.prisma.dispatchAssignment.findMany({ where: { bookingUuid: { in: bookings.map((item) => item.id) }, state: 'CONFIRMED' } })
+      : [];
     const byBooking = new Map(assignments.map((item) => [item.bookingUuid, item]));
-    return bookings.filter((item) => ['For Plotting', 'Rescheduled', 'Assigned'].includes(item.status))
-      .map((item) => this.formatSchedule(item, byBooking.get(item.id), { vehicles, drivers, helpers }));
+    return bookings.map((item) => this.formatSchedule(item, byBooking.get(item.id), { vehicles, drivers, helpers }));
+  }
+
+  /**
+   * Spec bms/0033: the Admin and Operations dashboards' scheduling figures, without loading every
+   * booking. The booking service sends only today's schedulable bookings and the ones still to plot
+   * up to a week ahead; only those bookings' assignments are read. "Unassigned" is the schedule
+   * list's rule: no confirmed assignment. Before today and in the next days, a booking still to plot
+   * is For Plotting or Rescheduled; one marked Assigned has its confirmed assignment.
+   */
+  async schedulingDashboard() {
+    const today = manilaToday();
+    const lastUpcoming = addDateDays(today, DASHBOARD_UPCOMING_DAYS);
+    const [todays, toPlot, vehicles, drivers, helpers] = await Promise.all([
+      this.bookings.search({ statuses: SCHEDULE_STATUSES, dateFrom: today, dateTo: today }),
+      this.bookings.search({ statuses: ['For Plotting', 'Rescheduled'], dateTo: lastUpcoming }),
+      this.fleet.vehicles(), this.fleet.drivers(), this.fleet.helpers(),
+    ]);
+    const ids = [...new Set([...todays, ...toPlot].map((item) => item.id))];
+    const [assignments, todaysOrders] = await Promise.all([
+      ids.length ? this.prisma.dispatchAssignment.findMany({ where: { bookingUuid: { in: ids }, state: 'CONFIRMED' } }) : Promise.resolve([]),
+      todays.length ? this.prisma.dispatchJobOrder.findMany({ where: { bookingUuid: { in: todays.map((item) => item.id) } }, select: { bookingUuid: true, truck: true } }) : Promise.resolve([]),
+    ]);
+    const byBooking = new Map(assignments.map((item) => [item.bookingUuid, item]));
+    const truckByBooking = new Map(todaysOrders.map((item) => [item.bookingUuid, item.truck]));
+    const unassigned = (date: (value: string) => boolean) => toPlot.filter((item) => !byBooking.has(item.id) && date(item.date)).length;
+    return {
+      today,
+      // Every job dated today; the page leaves out an unassigned one whose pickup time has passed
+      todaysJobs: todays.map((item) => ({
+        ...this.formatSchedule(item, byBooking.get(item.id), { vehicles, drivers, helpers }),
+        // Saved job orders still know the plate after a truck leaves the fleet
+        jobOrderTruck: truckByBooking.get(item.id) ?? null,
+      })),
+      unassigned: {
+        beforeToday: unassigned((date) => date < today),
+        nextDays: unassigned((date) => date > today && date <= lastUpcoming),
+      },
+      toDistribute: await this.jobOrdersToDistribute(),
+    };
+  }
+
+  /**
+   * Job orders not yet distributed whose assignment is complete, the way the job order list counts
+   * them (any status but Distributed), soonest service date first: the count and the first few.
+   */
+  private async jobOrdersToDistribute() {
+    const orders = await this.prisma.dispatchJobOrder.findMany({
+      where: { NOT: { status: { equals: 'Distributed', mode: 'insensitive' } } },
+      orderBy: [{ serviceDate: 'asc' }, { createdAt: 'desc' }],
+    });
+    if (!orders.length) return { total: 0, items: [] };
+    const complete = new Set((await this.prisma.dispatchAssignment.findMany({
+      where: {
+        bookingUuid: { in: orders.map((item) => item.bookingUuid) },
+        state: 'CONFIRMED', helperIds: { isEmpty: false },
+        OR: [{ deliveryType: 'Subcon' }, { driverId: { not: null } }],
+      },
+      select: { bookingUuid: true },
+    })).map((item) => item.bookingUuid));
+    const ready = orders.filter((item) => complete.has(item.bookingUuid));
+    const shown = ready.slice(0, DASHBOARD_JOB_ORDERS);
+    const bookingById = new Map((await this.bookings.byIds(shown.map((item) => item.bookingUuid))).map((booking) => [booking.id, booking]));
+    return {
+      total: ready.length,
+      items: shown.map((item) => {
+        const booking = bookingById.get(item.bookingUuid);
+        return {
+          ...item, bookingId: item.bookingIdAlias, bookingNo: booking?.bookingNo ?? null,
+          totalAmount: `₱${Number(booking?.amount ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+          paymentStatus: 'Unknown',
+        };
+      }),
+    };
   }
 
   async schedule(id: string) {
@@ -177,9 +277,10 @@ export class DispatchService {
     };
   }
 
-  async postServiceReadyBookingUuids() {
+  /** `only` limits the answer to those bookings (spec bms/0033), so a caller never gets the whole history. */
+  async postServiceReadyBookingUuids(only?: string[]) {
     const distributedOrders = await this.prisma.dispatchJobOrder.findMany({
-      where: { status: 'Distributed', state: 'ACTIVE', truck: { not: null }, team: { not: null } },
+      where: { status: 'Distributed', state: 'ACTIVE', truck: { not: null }, team: { not: null }, ...(only && { bookingUuid: { in: only } }) },
       select: { bookingUuid: true },
     });
     if (!distributedOrders.length) return [];
@@ -451,7 +552,43 @@ export class DispatchService {
     return this.schedule(id);
   }
 
-  assignments() { return this.prisma.dispatchAssignment.findMany({ orderBy: { createdAt: 'desc' } }); }
+  /** Every assignment, or (spec bms/0034) only those whose service date is between two days. */
+  assignments(from?: string, to?: string) {
+    if (from === undefined && to === undefined) return this.prisma.dispatchAssignment.findMany({ orderBy: { createdAt: 'desc' } });
+    const range = dayRange(from, to);
+    return this.prisma.dispatchAssignment.findMany({
+      where: { serviceDate: { gte: range.from, lte: range.to } }, orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  /**
+   * Job orders issued between two Asia/Manila days, counted in the database (spec bms/0034,
+   * the Operational Report). Same rule as the job order list the report used to read: an active
+   * (not superseded) order that is Pending or Distributed, on a complete confirmed assignment.
+   * `withBookings` also lists each one's booking, for the report's Services and Vehicle filters.
+   */
+  async issuedJobOrders(from?: string, to?: string, withBookings = false) {
+    const range = dayRange(from, to);
+    const start = new Date(`${range.from}T00:00:00+08:00`);
+    const end = new Date(`${addDateDays(range.to, 1)}T00:00:00+08:00`);
+    const issued = Prisma.sql`
+      FROM dispatch_job_orders jo
+      JOIN dispatch_assignments a ON a.booking_uuid = jo.booking_uuid
+      WHERE jo.generated_at >= ${start} AND jo.generated_at < ${end}
+        AND lower(btrim(jo.state)) <> 'superseded'
+        AND lower(btrim(jo.status)) IN ('pending', 'distributed')
+        AND a.state = 'CONFIRMED' AND cardinality(a.helper_ids) > 0
+        AND (a.delivery_type = 'Subcon' OR a.driver_id IS NOT NULL)`;
+    const [[counts], bookings] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ total: number; notDistributed: number }>>`
+        SELECT count(*)::int AS total, (count(*) FILTER (WHERE lower(btrim(jo.status)) = 'pending'))::int AS "notDistributed" ${issued}`,
+      withBookings
+        ? this.prisma.$queryRaw<Array<{ bookingUuid: string; notDistributed: boolean }>>`
+          SELECT jo.booking_uuid::text AS "bookingUuid", lower(btrim(jo.status)) = 'pending' AS "notDistributed" ${issued}`
+        : Promise.resolve(null),
+    ]);
+    return { from: range.from, to: range.to, total: counts.total, notDistributed: counts.notDistributed, ...(bookings && { bookings }) };
+  }
 
   async releaseForReview(bookingUuid: string) {
     requireUuid(bookingUuid);
@@ -483,7 +620,11 @@ export class DispatchService {
   jobOrders() { return this.prisma.dispatchJobOrder.findMany({ orderBy: { createdAt: 'desc' } }); }
 
   private async formatJobOrder(item: Awaited<ReturnType<DispatchService['jobOrder']>>) {
-    const booking = await this.bookings.get(item.bookingUuid);
+    return this.withBooking(item, await this.bookings.get(item.bookingUuid));
+  }
+
+  /** A job order as the web shows it: its booking number and the booking's amount. */
+  private withBooking(item: Awaited<ReturnType<DispatchService['jobOrder']>>, booking: Pick<BookingRecord, 'bookingNo' | 'amount'>) {
     return {
       ...item, bookingId: item.bookingIdAlias, bookingNo: booking.bookingNo,
       totalAmount: `₱${Number(booking.amount ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
@@ -504,12 +645,71 @@ export class DispatchService {
       select: { bookingUuid: true },
     });
     const assignedBookingUuids = new Set(completeAssignments.map((item) => item.bookingUuid));
-    return Promise.all(items
-      .filter((item) => assignedBookingUuids.has(item.bookingUuid))
-      .map((item) => this.formatJobOrder(item)));
+    const listed = items.filter((item) => assignedBookingUuids.has(item.bookingUuid));
+    // Spec bms/0035: every listed job order's booking in one batched lookup (by-ids, 500 a call),
+    // not one call per job order, which used up the booking service's database connections.
+    const bookings = new Map((await this.bookings.byIds(listed.map((item) => item.bookingUuid))).map((booking) => [booking.id, booking]));
+    return listed.map((item) => {
+      const booking = bookings.get(item.bookingUuid);
+      // As before, a job order whose booking is gone fails the list rather than showing without one.
+      if (!booking) throw new ServiceUnavailableException(`Booking service returned 404: booking ${item.bookingUuid} not found`);
+      return this.withBooking(item, booking);
+    });
   }
 
-  async assignedBookings() {
+  /**
+   * Spec bms/0042: one page of the Job Order list with its search, status filter and three counts. It
+   * lists what the full list (legacyJobOrders) lists: job orders on a complete confirmed assignment,
+   * newest first, each with its booking number and amount from booking. Each shown row also carries
+   * its whole booking, which the page used to find in the full booking list.
+   * The page's rules (OperationsJobOrder.tsx with normalizeApiJobOrders): Distributed is the status
+   * "distributed" in any case and everything else is Pending; the search matches the job order number
+   * (or id), the client or the booking number, as typed, ignoring case.
+   */
+  async jobOrderPage(query: { search: string; status: 'All' | 'Pending' | 'Distributed'; page: number; pageSize: number | 'all' }) {
+    const listed = await this.prisma.$queryRaw<Array<{ id: string; jobOrderNo: string; bookingUuid: string; bookingIdAlias: string; client: string; status: string }>>`
+      SELECT jo.id::text AS id, jo.job_order_no AS "jobOrderNo", jo.booking_uuid::text AS "bookingUuid", jo.booking_id_alias AS "bookingIdAlias",
+        jo.client, jo.status
+      FROM dispatch_job_orders jo
+      WHERE EXISTS (SELECT 1 FROM dispatch_assignments a WHERE a.booking_uuid = jo.booking_uuid AND a.state = 'CONFIRMED'
+        AND cardinality(a.helper_ids) > 0 AND (a.delivery_type = 'Subcon' OR a.driver_id IS NOT NULL))
+      ORDER BY jo.created_at DESC`;
+    const summaries = new Map((await this.bookings.summaries(listed.map((row) => row.bookingUuid))).map((row) => [row.id, row]));
+    // As the full list did, a job order whose booking is gone fails the list rather than showing without one
+    const missing = listed.find((row) => !summaries.has(row.bookingUuid));
+    if (missing) throw new ServiceUnavailableException(`Booking service returned 404: booking ${missing.bookingUuid} not found`);
+    const rows = listed.map((row) => ({ ...row, bookingNo: summaries.get(row.bookingUuid)!.bookingNo, bookingStatus: summaries.get(row.bookingUuid)!.status,
+      shownStatus: String(row.status || '').toLowerCase() === 'distributed' ? 'Distributed' : 'Pending' }));
+    const counts = {
+      total: rows.length,
+      pending: rows.filter((row) => row.shownStatus === 'Pending').length,
+      distributed: rows.filter((row) => row.shownStatus === 'Distributed').length,
+    };
+    const q = query.search.toLowerCase();
+    const filtered = rows.filter((row) => ((row.jobOrderNo || row.id).toLowerCase().includes(q) || (row.client || '').toLowerCase().includes(q)
+      || (row.bookingNo ?? '').toLowerCase().includes(q)) && (query.status === 'All' || row.shownStatus === query.status));
+    const size = query.pageSize === 'all' ? Math.max(1, filtered.length) : query.pageSize;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / size));
+    const page = Math.min(query.page, totalPages);
+    const shown = filtered.slice((page - 1) * size, page * size);
+    const [orders, bookings] = await Promise.all([
+      shown.length ? this.prisma.dispatchJobOrder.findMany({ where: { id: { in: shown.map((row) => row.id) } } }) : Promise.resolve([]),
+      this.bookings.byIds(shown.map((row) => row.bookingUuid)),
+    ]);
+    const orderById = new Map(orders.map((order) => [order.id, order]));
+    const bookingById = new Map(bookings.map((booking) => [booking.id, booking]));
+    const items = shown.map((row) => {
+      const booking = bookingById.get(row.bookingUuid);
+      if (!booking) throw new ServiceUnavailableException(`Booking service returned 404: booking ${row.bookingUuid} not found`);
+      return { ...this.withBooking(orderById.get(row.id)!, booking), booking };
+    });
+    // The bookings that still take a job order (For Plotting, Rescheduled, Assigned) and already have one,
+    // so the "Distribute job order" dialog leaves them out, as it did with the whole list
+    const openWithJobOrder = rows.filter((row) => SCHEDULE_STATUSES.includes(row.bookingStatus)).map((row) => row.bookingIdAlias);
+    return { items, total: filtered.length, page, pageSize: query.pageSize, counts, openWithJobOrder };
+  }
+
+    async assignedBookings() {
     return (await this.schedules()).filter((item) =>
       item.status === 'Assigned' && item.helperIds.length > 0 && item.assignedHelpers.length > 0 &&
       (item.deliveryType === 'Subcon' || (Boolean(item.driverId) && Boolean(item.assignedDriver))),

@@ -8,7 +8,7 @@
     "start:dev": "node --watch worker.mjs",
     "once": "node worker.mjs --once",
     "build": "node --check worker.mjs && node scripts/build.mjs",
-    "typecheck": "node --check worker.mjs && node --check config.mjs",
+    "typecheck": "node --check worker.mjs && node --check config.mjs && node --check sales.mjs && node --check sync.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "engines": {
