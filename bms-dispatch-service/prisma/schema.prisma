@@ -28,9 +28,15 @@ model DispatchAssignment {
   releasedHelperIds String[] @default([]) @map("released_helper_ids")
   createdAt    DateTime @map("created_at") @db.Timestamptz(6)
   updatedAt    DateTime @map("updated_at") @db.Timestamptz(6)
+  // Spec bms/0037: set by Prisma on every write, for the analytics projection's "changed since".
+  // updatedAt above is set by hand and shown on the tracking page, so it is left as it was.
+  changedAt    DateTime @default(now()) @updatedAt @map("changed_at") @db.Timestamptz(6)
 
   @@index([vehicleId])
+  @@index([changedAt])
   @@index([driverId])
+  // Vehicle availability reads confirmed assignments from today onward (spec bms/0032)
+  @@index([state, serviceDate])
   @@map("dispatch_assignments")
 }
 

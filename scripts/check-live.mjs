@@ -1,8 +1,23 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { CookieJar, DEFAULT_ACCOUNTS } from "../../scripts/check-system.mjs";
 const base = process.env.BMS_TEST_API_BASE_URL ?? "http://localhost:3000";
 const portal = "http://localhost:8000";
 const web = "http://localhost:8003";
+// The crew size comes from the suite manifest, so a grown crew needs no edit here.
+const { people } = JSON.parse(
+  readFileSync(
+    new URL(
+      "../bms-dispatch-service/prisma/seeds/people.json",
+      import.meta.url,
+    ),
+    "utf8",
+  ),
+);
+const crew = {
+  drivers: people.filter((p) => p.group === "driver").length,
+  helpers: people.filter((p) => p.group === "helper").length,
+};
 async function call(path, { jar, token, origin, method = "GET", data } = {}) {
   const url = new URL(path, base);
   const headers = {
@@ -78,10 +93,12 @@ try {
   const drivers = await call("/bms/config/drivers", ops);
   const helpers = await call("/bms/config/helpers", ops);
   assert.equal(drivers.status, 200);
-  assert.equal(drivers.json.length, 12);
+  assert.equal(drivers.json.length, crew.drivers);
   assert.equal(helpers.status, 200);
-  assert.equal(helpers.json.length, 20);
-  console.log("ok dispatch returns the 12 drivers and 20 helpers");
+  assert.equal(helpers.json.length, crew.helpers);
+  console.log(
+    `ok dispatch returns the ${crew.drivers} drivers and ${crew.helpers} helpers`,
+  );
   assert(drivers.json.every((driver) => driver.email.endsWith("@welinc.com")));
   assert(helpers.json.every((helper) => helper.email.endsWith("@welinc.com")));
   console.log("ok crew identity emails follow the suite manifest");

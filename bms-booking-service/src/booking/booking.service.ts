@@ -1,11 +1,13 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
+import { bookingPage, type BookingPageQuery } from './booking-page';
 import { PrismaService } from '../prisma.service';
 import { CustomerNotificationService, type AssignedTeam } from './customer-notification.service';
 import { CreateBookingDto, UpdateBookingDto } from './booking.dto';
 import { verifyTrackingToken } from './tracking-token';
 import { nextBookingNumber } from './booking-number';
+import { bookingDashboard, searchBookings } from './booking-dashboard';
 import { NotificationsService } from '../notifications/notifications.service';
 import { cancelledNotices, newBookingNotices, rescheduledNotices } from '../notifications/booking-notices';
 
@@ -66,6 +68,31 @@ export class BookingService {
 
   list() { return this.prisma.booking.findMany({ orderBy: { createdAt: 'desc' } }); }
 
+  /** Spec bms/0041: one page of the Bookings lists. */
+  page(query: BookingPageQuery) { return bookingPage(this.prisma, query); }
+
+  /** Spec bms/0037: bookings changed since an ISO time, for the analytics projection's 10-second runs. */
+  changedSince(since: unknown) {
+    const from = typeof since === 'string' ? new Date(since) : new Date(NaN);
+    if (Number.isNaN(from.getTime())) throw new BadRequestException('since must be an ISO date and time');
+    return this.prisma.booking.findMany({ where: { updatedAt: { gte: from } }, orderBy: { createdAt: 'desc' } });
+  }
+
+  /** Spec bms/0033: the Admin and CS dashboards' booking figures, counted in the database. */
+  dashboard() { return bookingDashboard(this.prisma); }
+
+  /** Spec bms/0033: bookings by status within a date range, for another BMS service. */
+  search(input: { statuses?: unknown; dateFrom?: unknown; dateTo?: unknown; newestFirst?: unknown }) { return searchBookings(this.prisma, input); }
+
+  /** Only the bookings another BMS service shows (spec bms/0032), never the whole table. */
+  byIds(ids: unknown) {
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && uuid(id))) {
+      throw new BadRequestException('ids must be up to 1000 booking UUIDs');
+    }
+    if (!ids.length) return Promise.resolve([]);
+    return this.prisma.booking.findMany({ where: { id: { in: [...new Set(ids as string[])] } } });
+  }
+
   async truckRates(locationCode: string, truckTypeId: string) {
     const rows = await this.prisma.truckRate.findMany({
       where: { locationCode, truckTypeId, isActive: true },
@@ -82,6 +109,35 @@ export class BookingService {
       imageUrl: row.imageUrl,
       isActive: row.isActive,
     }));
+  }
+
+  /**
+   * Spec bms/0038: the few fields the post-service list filters and sorts on, for up to 1000
+   * bookings, newest first (the order of the full list).
+   */
+  summaries(ids: unknown) {
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && uuid(id))) {
+      throw new BadRequestException('ids must be up to 1000 booking UUIDs');
+    }
+    if (!ids.length) return Promise.resolve([]);
+    return this.prisma.booking.findMany({
+      where: { id: { in: [...new Set(ids as string[])] } },
+      select: { id: true, bookingId: true, bookingNo: true, client: true, date: true, status: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  /** Spec bms/0039: the add-ons a record can have, at their current prices, for completion to price them. */
+  async protectiveMaterials() {
+    const rows = await this.prisma.protectiveMaterial.findMany({ where: { isActive: true }, orderBy: { name: 'asc' } });
+    return rows.map((row) => ({ name: row.name, price: Number(row.price) }));
+  }
+
+  /** Spec bms/0038: one booking by its alias (bookingId, unique), so other services needn't read every booking to find it. */
+  async byAlias(bookingId: string) {
+    const booking = await this.prisma.booking.findUnique({ where: { bookingId } });
+    if (!booking) throw new NotFoundException('Booking not found');
+    return booking;
   }
 
   async get(id: string) {

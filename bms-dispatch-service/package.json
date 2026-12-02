@@ -11,9 +11,8 @@
     "test": "npm run build && node --test test/fleet-service.contract.test.cjs test/assignment-timing.test.cjs && jest --runInBand",
     "postinstall": "prisma generate",
     "test:auth": "jest --runInBand --testPathPatterns=\"auth|session\"",
-    "seed": "node scripts/seed-crew.mjs",
-    "seed:demo": "node scripts/seed-demo.mjs apply",
-    "seed:resources": "node scripts/seed-resources.mjs"
+    "seed": "node scripts/seed-crew.mjs && node scripts/seed-demo.mjs",
+    "seed:demo": "node scripts/seed-demo.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",
@@ -32,7 +31,7 @@
   "devDependencies": {
     "@nestjs/cli": "^11.0.0",
     "@types/express": "^5.0.0",
-    "@types/node": "^24.0.0",
+    "@types/node": "^24.19.4",
     "@types/pg": "^8.20.0",
     "dotenv": "^17.4.2",
     "prisma": "7.10.1",
