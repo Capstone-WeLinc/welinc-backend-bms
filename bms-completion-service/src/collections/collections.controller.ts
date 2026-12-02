@@ -2,6 +2,7 @@ import { Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nest
 import type { Request } from 'express';
 import { BmsRoles, CompletionAuthGuard } from '../completion-auth.guard';
 import { CollectionsService } from './collections.service';
+import { salesPageQuery } from './sales-queries';
 
 type ActorRequest = Request & { bmsIdentity?: { sub?: string } };
 const actor = (request: ActorRequest) => request.bmsIdentity!.sub!;
@@ -49,6 +50,23 @@ export class CollectionsController {
   sales(@Query('submittedOnly') submittedOnly?: string, @Query('completedOnly') completedOnly?: string) {
     return this.collections.sales(submittedOnly === 'true', completedOnly === 'true');
   }
+
+  /** Spec bms/0043: the sales dated from..to, for the Admin Sales Report's Daily, Weekly and Monthly views and the CS dashboard. */
+  @Get('daily-sales/range') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
+  range(@Query('from') from?: string, @Query('to') to?: string, @Query('completedOnly') completedOnly?: string) {
+    return this.collections.salesRange(from, to, completedOnly === 'true');
+  }
+
+  /** Spec bms/0043: one page of the sales list, for CS Daily Sales. */
+  @Get('daily-sales/page') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
+  page(@Query('offset') offset?: string, @Query('limit') limit?: string, @Query('completedOnly') completedOnly?: string) {
+    const query = salesPageQuery({ offset, limit });
+    return this.collections.salesPage(query.offset, query.limit, completedOnly === 'true');
+  }
+
+  /** Spec bms/0043: each month's sales totals for one year, for the Admin Sales Report's Yearly view. */
+  @Get('daily-sales/year') @BmsRoles('ADMIN')
+  year(@Query('year') year?: string) { return this.collections.salesYear(year); }
 
   /** Spec bms/0033: the Admin dashboard's daily and monthly revenue. */
   @Get('daily-sales/revenue') @BmsRoles('ADMIN')
