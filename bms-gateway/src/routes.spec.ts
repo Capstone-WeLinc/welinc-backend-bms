@@ -44,7 +44,26 @@ describe("BMS route ownership", () => {
     expect(route("/bms/integrations/vmms")).toBeNull();
     expect(route("/bms/integrations/vmms/")).toBeNull();
     expect(route("/bms/integrations/vmmsx/fleet-changes")).toBeNull();
-    expect(route("/bms/integrations/vrms/repair-updates")).toBeNull();
+  });
+  it("sends VRMS's service calls to dispatch, which checks their token (repair-integration.md routes 9, 10, 12)", () => {
+    expect(route("/bms/integrations/vrms/vehicles/veh-1/schedule")).toEqual({
+      owner: "dispatch",
+      path: "/integrations/vrms/vehicles/veh-1/schedule",
+      public: true,
+    });
+    expect(route("/bms/integrations/vrms/repair-updates")).toEqual({
+      owner: "dispatch",
+      path: "/integrations/vrms/repair-updates",
+      public: true,
+    });
+    expect(route("/bms/integrations/vrms/expedite-answers")).toEqual({
+      owner: "dispatch",
+      path: "/integrations/vrms/expedite-answers",
+      public: true,
+    });
+    expect(route("/bms/integrations/vrms")).toBeNull();
+    expect(route("/bms/integrations/vrms/")).toBeNull();
+    expect(route("/bms/integrations/vrmsx/repair-updates")).toBeNull();
   });
   it("does not expose auth or internal service routes", () => {
     expect(route("/auth/login")).toBeNull();

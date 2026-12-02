@@ -44,8 +44,9 @@ export class CatalogController {
   @BmsRoles('ADMIN')
   removeServiceOffered(@Param('id') id: string) { return this.catalog.removeServiceOffered(id); }
 
+  // Drivers read it for the post-service form's add-ons (spec bms/0039).
   @Get('protective-materials')
-  @BmsRoles('ADMIN', 'OPERATIONS', 'CUSTOMER_SUPPORT')
+  @BmsRoles('ADMIN', 'OPERATIONS', 'CUSTOMER_SUPPORT', 'DRIVER')
   protectiveMaterials() { return this.catalog.protectiveMaterials(); }
 
   @Post('protective-materials')

@@ -5,6 +5,8 @@ import { BookingClient, BookingRecord } from '../booking-client.service';
 import { DispatchClient } from '../dispatch-client.service';
 import { queueNotifications } from '../notifications/notification-outbox';
 import { postServiceReadyNotices } from '../notifications/completion-notices';
+import type { WorkOutcome } from '@prisma/client';
+import { amountDueCents, postServiceStatusOf, priceAddOns, storedAddOns } from './post-service-rules';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -27,11 +29,26 @@ type SaveSource = { kind: 'web' } | { kind: 'retry' } | { kind: 'team'; submissi
 const changedByOffice = (current: unknown) => new ConflictException({
   code: 'POST_SERVICE_CHANGED', message: 'The office updated this record. Check it and submit again if needed.', current,
 });
+/** Spec bms/0039: once Customer Service finalizes a record, nobody can change it. */
+const alreadyFinalized = () => new ConflictException({
+  code: 'POST_SERVICE_FINALIZED', message: 'This post-service record is finalized and can no longer be changed.',
+});
 
 function optionalText(value: unknown, name: string, max: number): string | null {
   if (value == null || value === '') return null;
   if (typeof value !== 'string' || value.length > max) throw new BadRequestException(`Invalid ${name}`);
   return value.trim() || null;
+}
+
+/** Spec bms/0038: GET /post-service/page. */
+export interface PostServicePageQuery {
+  rules: 'admin' | 'cs';
+  tab?: 'All' | 'Pending Review' | 'Completed' | 'Issue Reported';
+  search?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  page: number;
+  pageSize: number | 'all';
 }
 
 @Injectable()
@@ -56,31 +73,69 @@ export class WorkService {
   }
 
   private async format(booking: BookingRecord) {
-    const [outcome, collections] = await Promise.all([
-      this.prisma.workOutcome.findUnique({ where: { bookingUuid: booking.id } }),
-      this.prisma.collection.findMany({ where: { bookingUuid: booking.id, status: 'VERIFIED' } }),
+    return (await this.formatMany([booking]))[0];
+  }
+
+  /**
+   * Spec bms/0038: post-service rows for many bookings with three queries (work outcomes, verified
+   * collections in creation order, their synced refunds) instead of two or three per booking.
+   */
+  private async formatMany(bookings: BookingRecord[]) {
+    if (!bookings.length) return [];
+    const ids = bookings.map((booking) => booking.id);
+    const [outcomes, collections] = await Promise.all([
+      this.prisma.workOutcome.findMany({ where: { bookingUuid: { in: ids } } }),
+      this.prisma.collection.findMany({ where: { bookingUuid: { in: ids }, status: 'VERIFIED' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
     ]);
     const refunds = collections.length ? await this.prisma.refund.findMany({
       where: { collectionId: { in: collections.map((item) => item.id) }, projectionState: 'SYNCED' },
     }) : [];
+    const outcomeBy = new Map(outcomes.map((outcome) => [outcome.bookingUuid, outcome]));
+    const collectionsBy = new Map<string, typeof collections>();
+    for (const item of collections) collectionsBy.set(item.bookingUuid, [...(collectionsBy.get(item.bookingUuid) ?? []), item]);
+    return bookings.map((booking) => {
+      const own = collectionsBy.get(booking.id) ?? [];
+      const ownIds = new Set(own.map((item) => item.id));
+      return this.formatRow(booking, outcomeBy.get(booking.id) ?? null, own, refunds.filter((item) => ownIds.has(item.collectionId)));
+    });
+  }
+
+  private formatRow(
+    booking: BookingRecord,
+    outcome: WorkOutcome | null,
+    collections: { amount: unknown; method: string }[],
+    refunds: { amount: unknown }[],
+  ) {
     const paid = collections.reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0) -
       refunds.reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0);
-    const due = booking.amount === null ? null : Math.round(Number(booking.amount) * 100);
+    // Spec bms/0039: the client owes the booking amount plus the add-ons recorded after the trip.
+    const addOnTotal = Math.round(Number(outcome?.addOnTotal ?? 0) * 100);
+    const due = amountDueCents(booking.amount, addOnTotal / 100);
     const downpayment = booking.downpayment == null ? 0 : Math.round(Number(booking.downpayment) * 100);
     const settled = paid + downpayment;
     return {
       bookingId: booking.bookingId, bookingNo: booking.bookingNo, client: booking.client,
       service: booking.service, date: booking.date, status: booking.status,
       amount: booking.amount === null ? null : Number(booking.amount),
+      addOnItems: storedAddOns(outcome?.addOnItems), addOnTotal: addOnTotal / 100,
+      amountDue: due === null ? null : due / 100,
       paymentStatus: settled === 0 ? 'Pending' : due !== null && settled >= due ? 'Paid' : 'Partial',
       amountPaid: paid / 100, downpayment: downpayment / 100,
       remainingBalance: due === null ? null : Math.max(0, due - settled) / 100, paymentMethod: collections.at(-1)?.method ?? null,
+      requestedPaymentMethod: booking.requestedPaymentMethod ?? null,
       protectiveMaterials: booking.protectiveMaterials,
-      postServiceStatus: outcome?.postServiceStatus ?? 'Pending Review',
+      postServiceStatus: outcome ? postServiceStatusOf(outcome) : 'Pending Review',
+      finalized: outcome?.finalized ?? false,
       arrivalTime: outcome?.arrivalTime ?? null, additionalMaterials: outcome?.additionalMaterials ?? [],
       issueReported: outcome?.issueReported ?? false, issueDetails: outcome?.issueDetails ?? null,
       completionNotes: outcome?.completionNotes ?? null, finalizedAt: outcome?.finalizedAt ?? null,
       finalizedBy: outcome?.finalizedBy ?? null,
+      // What the driver sent from the mobile app, shown to Customer Service as reference (spec bms/0039)
+      submittedBy: outcome?.submittedBy ?? null, submittedAt: outcome?.submittedAt ?? null,
+      reportedPaymentMethod: outcome?.reportedPaymentMethod ?? null,
+      reportedAddOnPayment: outcome?.reportedAddOnPayment ?? null,
+      // The record as read, sent back on finalize so CS finalizes what it saw
+      version: outcome?.updatedAt.toISOString() ?? null,
     };
   }
 
@@ -97,9 +152,114 @@ export class WorkService {
     const submitted = new Set(submittedWork
       .filter((work) => work.arrivalTime?.trim() && (!work.issueReported || work.issueDetails?.trim()))
       .map((work) => work.bookingUuid));
-    return Promise.all(bookings.filter((item) =>
+    return this.formatMany(bookings.filter((item) =>
       ready.has(item.id) && submitted.has(item.id) && !this.isCancelled(item),
-    ).map((item) => this.format(item)));
+    ));
+  }
+
+  /**
+   * Spec bms/0042: the rows list() would give for these bookings only (ready in dispatch, report
+   * submitted, not cancelled), for the Job Order page's amounts and payment status, one page at a time.
+   */
+  async forBookings(ids: unknown) {
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))) {
+      throw new BadRequestException('bookingUuids must be up to 1000 booking UUIDs');
+    }
+    if (!ids.length) return [];
+    const [bookings, readyUuids, submittedWork] = await Promise.all([
+      this.bookings.byIds(ids as string[]),
+      this.dispatch.postServiceReadyBookingUuids(ids as string[]),
+      this.prisma.workOutcome.findMany({
+        where: { bookingUuid: { in: ids as string[] }, status: 'COMPLETED', arrivalTime: { not: null } },
+        select: { bookingUuid: true, arrivalTime: true, issueReported: true, issueDetails: true },
+      }),
+    ]);
+    const ready = new Set(readyUuids);
+    const submitted = new Set(submittedWork
+      .filter((work) => work.arrivalTime?.trim() && (!work.issueReported || work.issueDetails?.trim()))
+      .map((work) => work.bookingUuid));
+    return this.formatMany(bookings.filter((item) =>
+      ready.has(item.id) && submitted.has(item.id) && !this.isCancelled(item),
+    ));
+  }
+
+  /**
+   * Spec bms/0038: one page of the Admin or CS Post-Service list, with its tab, search and date
+   * filters and its four counts, done on the server with each page's own rules (rules=admin|cs).
+   * The list is the same as list(): ready in dispatch, report submitted, not cancelled, newest
+   * booking first. Only the summaries needed to filter are read for every record; full rows are
+   * built for the page shown (or every filtered row, for "All rows" and exports).
+   */
+  async page(query: PostServicePageQuery) {
+    const submittedWork = (await this.prisma.workOutcome.findMany({
+      where: { status: 'COMPLETED', arrivalTime: { not: null } },
+      select: { bookingUuid: true, arrivalTime: true, issueReported: true, issueDetails: true, finalized: true },
+    })).filter((work) => work.arrivalTime?.trim() && (!work.issueReported || work.issueDetails?.trim()));
+    const workBy = new Map(submittedWork.map((work) => [work.bookingUuid, work]));
+    const ids = [...workBy.keys()];
+    const [readyUuids, summaries] = ids.length
+      ? await Promise.all([this.dispatch.postServiceReadyBookingUuids(ids), this.bookings.summaries(ids)])
+      : [[], []];
+    const ready = new Set(readyUuids);
+    const rows = summaries
+      .filter((summary) => ready.has(summary.id) && !/^cancelled?$/i.test(String(summary.status).trim()))
+      .map((summary) => {
+        const work = workBy.get(summary.id)!;
+        return { ...summary, postServiceStatus: postServiceStatusOf(work), issueReported: work.issueReported };
+      });
+
+    // Spec bms/0039: both pages read the same status; only the search differs between them.
+    const cs = query.rules === 'cs';
+    const counts = {
+      total: rows.length,
+      pendingReview: rows.filter((row) => row.postServiceStatus === 'Pending Review').length,
+      completed: rows.filter((row) => row.postServiceStatus === 'Completed').length,
+      issues: rows.filter((row) => row.issueReported === true).length,
+    };
+
+    // Admin searches the text as typed; CS trims it first
+    const search = (cs ? (query.search ?? '').trim() : query.search ?? '').toLowerCase();
+    const filtered = rows.filter((row) => {
+      const matchSearch = (cs && !search) || String(row.bookingNo ?? '').toLowerCase().includes(search) || row.client.toLowerCase().includes(search);
+      const tab = query.tab ?? 'All';
+      const matchTab = tab === 'All' || row.postServiceStatus === tab;
+      const day = String(row.date || '').slice(0, 10);
+      const matchDate = (!query.dateFrom || day >= query.dateFrom) && (!query.dateTo || day <= query.dateTo);
+      return matchSearch && matchTab && matchDate;
+    });
+
+    const size = query.pageSize === 'all' ? Math.max(1, filtered.length) : query.pageSize;
+    const totalPages = Math.max(1, Math.ceil(filtered.length / size));
+    const page = Math.min(Math.max(1, query.page), totalPages);
+    const shown = filtered.slice((page - 1) * size, page * size);
+    const full = new Map((await this.bookings.byIds(shown.map((row) => row.id))).map((booking) => [booking.id, booking]));
+    const items = await this.formatMany(shown.map((row) => full.get(row.id)).filter((booking): booking is BookingRecord => Boolean(booking)));
+    return { items, total: filtered.length, page, pageSize: query.pageSize, counts };
+  }
+
+  /**
+   * Spec bms/0033: the post-service figures the Admin and CS dashboards show, without loading every
+   * booking. Only work not yet finalized can be "to verify" or an open issue, so only those outcomes
+   * are read, then checked the way the post-service list checks them (details recorded, ready in
+   * dispatch, booking not cancelled). Spec bms/0039: open means not finalized by Customer Service.
+   */
+  async dashboard() {
+    const open = (await this.prisma.workOutcome.findMany({
+      where: { status: 'COMPLETED', arrivalTime: { not: null }, finalized: false },
+      select: { bookingUuid: true, arrivalTime: true, issueReported: true, issueDetails: true },
+    })).filter((work) => work.arrivalTime?.trim() && (!work.issueReported || work.issueDetails?.trim()));
+    if (!open.length) return { toVerify: 0, issues: 0 };
+    const ids = open.map((work) => work.bookingUuid);
+    const [readyUuids, bookings] = await Promise.all([this.dispatch.postServiceReadyBookingUuids(ids), this.bookings.byIds(ids)]);
+    const ready = new Set(readyUuids);
+    const bookingById = new Map(bookings.map((booking) => [booking.id, booking]));
+    const shown = open.filter((work) => ready.has(work.bookingUuid) && bookingById.has(work.bookingUuid) && !this.isCancelled(bookingById.get(work.bookingUuid)!));
+    return {
+      issues: shown.filter((work) => work.issueReported).length,
+      // Every open record without an issue waits in Pending Review (the driver's submission already
+      // marks the booking Completed, so the booking status no longer tells them apart).
+      toVerify: shown.filter((work) => !work.issueReported).length,
+    };
   }
 
   async get(id: string) {
@@ -139,6 +299,45 @@ export class WorkService {
   }
 
   /**
+   * Spec bms/0039: Customer Service verifies a submitted record and finalizes it. The record must
+   * be complete (work confirmed, arrival time, issue details when an issue is reported) and unchanged
+   * since CS read it (`version`). It then shows Completed, or keeps Issue Reported, and nobody can
+   * change it again. The finalizer owns the booking's Daily Sales draft.
+   */
+  async finalize(id: string, body: Record<string, unknown>, actor: string) {
+    const booking = await this.bookings.resolve(id);
+    this.ensureNotCancelled(booking);
+    await this.ensurePostServiceReady(booking.id);
+    const existing = await this.prisma.workOutcome.findUnique({ where: { bookingUuid: booking.id } });
+    if (!existing || existing.status === 'DRAFT') throw new ConflictException('Only a submitted post-service record can be finalized');
+    if (existing.finalized) throw alreadyFinalized();
+    if (typeof body.version !== 'string' || body.version !== existing.updatedAt.toISOString()) {
+      throw new ConflictException({ code: 'POST_SERVICE_CHANGED', message: 'This record changed since you opened it. Check it and finalize again.', current: await this.get(booking.id) });
+    }
+    if (existing.status !== 'COMPLETED') {
+      throw new ConflictException('The booking has not confirmed this work yet; try again in a moment');
+    }
+    const missing = [
+      !existing.arrivalTime?.trim() && 'arrival time',
+      existing.issueReported && !existing.issueDetails?.trim() && 'issue details',
+    ].filter(Boolean);
+    if (missing.length) throw new BadRequestException(`Enter the ${missing.join(' and ')} before finalizing`);
+    const { count } = await this.prisma.workOutcome.updateMany({
+      where: { bookingUuid: booking.id, updatedAt: existing.updatedAt, finalized: false },
+      data: {
+        finalized: true, finalizedBy: actor, finalizedAt: new Date(), lastEditedBy: actor,
+        postServiceStatus: postServiceStatusOf({ issueReported: existing.issueReported, finalized: true }),
+      },
+    });
+    if (!count) {
+      const now = await this.prisma.workOutcome.findUnique({ where: { bookingUuid: booking.id }, select: { finalized: true } });
+      if (now?.finalized) throw alreadyFinalized();
+      throw new ConflictException({ code: 'POST_SERVICE_CHANGED', message: 'This record changed since you opened it. Check it and finalize again.', current: await this.get(booking.id) });
+    }
+    return this.get(booking.id);
+  }
+
+  /**
    * The post-service state of every booking this driver is assigned to, for the mobile app: whether a
    * form was sent, whether the office finalized it, and its `version` (spec bms/0022).
    */
@@ -154,7 +353,7 @@ export class WorkService {
         return {
           bookingUuid,
           submitted: !!outcome && outcome.status !== 'DRAFT',
-          finalized: outcome?.postServiceStatus === 'Finalized',
+          finalized: outcome?.finalized ?? false,
           version: outcome?.updatedAt.toISOString() ?? null,
         };
       }),
@@ -163,17 +362,13 @@ export class WorkService {
 
   /** The record as the driver's app sees it: the web's view, the driver's report, the lock and the version. */
   private async teamView(booking: BookingRecord) {
-    const [base, outcome] = await Promise.all([
-      this.format(booking),
-      this.prisma.workOutcome.findUnique({ where: { bookingUuid: booking.id } }),
-    ]);
+    const base = await this.format(booking);
     return {
       ...base, bookingUuid: booking.id,
-      reportedPaymentMethod: outcome?.reportedPaymentMethod ?? null,
-      reportedAddOnPayment: outcome?.reportedAddOnPayment ?? null,
-      submittedAt: outcome?.submittedAt?.toISOString() ?? null,
-      postServiceLocked: outcome?.postServiceStatus === 'Finalized',
-      version: outcome?.updatedAt.toISOString() ?? null,
+      submittedAt: base.submittedAt?.toISOString() ?? null,
+      postServiceLocked: base.finalized,
+      // The status no longer says whether the service was done (an open record is Pending Review either way)
+      serviceCompleted: await this.prisma.workOutcome.count({ where: { bookingUuid: booking.id, status: { not: 'DRAFT' } } }) > 0,
     };
   }
 
@@ -203,9 +398,9 @@ export class WorkService {
     if (body.baseVersion != null && typeof body.baseVersion !== 'string') throw new BadRequestException('Invalid version');
     const issueReported = body.issueReported === true;
     const done = body.serviceCompleted === true || issueReported;
+    // The status follows from the issue checkbox (spec bms/0039); the driver never sets it.
     return this.save(bookingUuid, {
       ...(done && { status: 'Completed' }),
-      postServiceStatus: done ? 'Completed' : 'Pending Review',
       arrivalTime: optionalText(body.arrivalTime, 'arrival time', 20),
       additionalMaterials: (addOns as string[]).map((item) => item.trim()),
       completionNotes: optionalText(body.completionNotes, 'completion notes', 5000),
@@ -231,33 +426,24 @@ export class WorkService {
       arrivalTime && !/^(?:([01]\d|2[0-3]):[0-5]\d|(?:0?[1-9]|1[0-2]):[0-5]\d\s*(?:AM|PM))$/i.test(arrivalTime)) {
       throw new BadRequestException('Invalid work completion details');
     }
-    const complete = input.status === 'Completed' || input.postServiceStatus === 'Completed' || input.postServiceStatus === 'Issue Reported' || booking.status === 'Completed';
+    // Spec bms/0039: the status follows the issue checkbox; a sent postServiceStatus is ignored.
+    const complete = input.status === 'Completed' || booking.status === 'Completed';
     const existing = await this.prisma.workOutcome.findUnique({ where: { bookingUuid: booking.id } });
+    if (existing?.finalized) throw alreadyFinalized();
     const team = source.kind === 'team' ? source.submission : null;
-    if (team && existing) {
-      if (existing.postServiceStatus === 'Finalized') {
-        throw new ConflictException({ code: 'POST_SERVICE_FINALIZED', message: 'Finalized by office' });
-      }
-      // A retry of the driver's own last save passes even with an old version (its reply was lost).
-      if (team.baseVersion !== existing.updatedAt.toISOString() && existing.lastEditedBy !== actor) {
-        throw changedByOffice(await this.teamView(booking));
-      }
+    // A retry of the driver's own last save passes even with an old version (its reply was lost).
+    if (team && existing && team.baseVersion !== existing.updatedAt.toISOString() && existing.lastEditedBy !== actor) {
+      throw changedByOffice(await this.teamView(booking));
     }
     if (existing?.status === 'COMPLETED' && !complete) throw new ConflictException('Completed work cannot be reopened through this form');
-    const requestedPostServiceStatus = String(input.postServiceStatus ?? 'Pending Review');
-    const postServiceStatus = issueReported
-      ? 'Issue Reported'
-      : requestedPostServiceStatus === 'Finalized' || existing?.postServiceStatus === 'Finalized'
-        ? 'Finalized'
-        : complete
-          ? 'Completed'
-          : requestedPostServiceStatus;
+    // Only the finalize route closes a record, so a save always leaves it open.
+    const postServiceStatus = postServiceStatusOf({ issueReported, finalized: false });
+    // Add-ons are priced from booking's catalog; ones the record already had keep their saved price.
+    const addOns = await priceAddOns(additionalMaterials as string[], storedAddOns(existing?.addOnItems), () => this.bookings.protectiveMaterials());
     const commandId = existing?.confirmCommandId ?? (complete ? randomUUID() : null);
-    // Only the web save makes someone the finalizer; Daily Sales drafts belong to that person
-    // (spec bms/0022). A driver's form or an Admin retry leaves it as it was.
-    const finalizes = complete && source.kind === 'web';
     const fields = {
-      postServiceStatus, arrivalTime, additionalMaterials: additionalMaterials as string[],
+      postServiceStatus, arrivalTime, additionalMaterials: addOns.items.map((item) => item.name),
+      addOnItems: addOns.items, addOnTotal: addOns.total,
       issueReported, issueDetails, completionNotes,
       ...(source.kind !== 'retry' && { lastEditedBy: actor }),
       ...(team && { submittedBy: actor, submittedAt: team.submittedAt,
@@ -267,21 +453,24 @@ export class WorkService {
       ...fields,
       ...(complete && { confirmCommandId: commandId,
         bookingVersion: existing?.status === 'PENDING' ? existing.bookingVersion : booking.version }),
-      ...(finalizes && { finalizedBy: actor, finalizedAt: new Date() }),
     };
-    if (team && existing) {
-      // Saved only if nobody changed the record since it was read above.
+    if (existing) {
+      // Saved only if nobody changed or finalized the record since it was read above.
       const { count } = await this.prisma.workOutcome.updateMany({
-        where: { bookingUuid: booking.id, updatedAt: existing.updatedAt }, data: update,
+        where: { bookingUuid: booking.id, updatedAt: existing.updatedAt, finalized: false }, data: update,
       });
-      if (!count) throw changedByOffice(await this.teamView(booking));
+      if (!count) {
+        const now = await this.prisma.workOutcome.findUnique({ where: { bookingUuid: booking.id }, select: { finalized: true } });
+        if (now?.finalized) throw alreadyFinalized();
+        if (team) throw changedByOffice(await this.teamView(booking));
+        throw new ConflictException({ code: 'POST_SERVICE_CHANGED', message: 'This record changed while you were editing it. Reload it and try again.', current: await this.get(booking.id) });
+      }
     } else {
       await this.prisma.workOutcome.upsert({ where: { bookingUuid: booking.id }, create: {
         bookingUuid: booking.id, bookingIdAlias: booking.bookingId, bookingNo: booking.bookingNo,
         client: booking.client, service: booking.service, serviceDate: booking.date,
         amountDue: booking.amount === null ? null : String(booking.amount),
         status: complete ? 'PENDING' : 'DRAFT', ...fields,
-        finalizedBy: finalizes ? actor : null, finalizedAt: finalizes ? new Date() : null,
         confirmCommandId: commandId, bookingVersion: complete ? booking.version : null,
       }, update });
     }
