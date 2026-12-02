@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
-  planDemo, truckTypeFor, helpersFor, demandFactor, isDemoBooking, paymentFor, dispatchTime, datePlus, TRUCK_TYPES, JOBS_PER_TRUCK_DAY,
+  planDemo, rollPlan, truckTypeFor, helpersFor, demandFactor, isDemoBooking, paymentFor, dispatchTime, datePlus, TRUCK_TYPES, JOBS_PER_TRUCK_DAY,
   balanceDue, COLLECTION_METHOD, INSURANCE_PRICE, COD_CHARGE,
 } from '../scripts/demo-common.mjs';
 
@@ -148,6 +148,58 @@ test('payments and times completion repeats from the booking row', () => {
   assert(['pending', 'unpaid'].includes(paymentFor({ id: 'a', paymentHold: false, version: 3 })));
   assert.equal(dispatchTime('1:00 PM'), '13:00');
   assert.equal(dispatchTime('7:00 AM'), '07:00');
+});
+
+test('customers never share an email (spec bms/0045)', () => {
+  const customers = new Map();
+  for (const b of plan) customers.set(b.email, (customers.get(b.email) ?? new Set()).add(`${b.client}|${b.contact}`));
+  for (const [email, who] of customers) assert.equal(who.size, 1, email);
+});
+
+// Spec bms/0045: the plan moves with today.
+const day = (date, options = {}) => planDemo({ anchor: date, trucks, rates, materials, lastNumbers: { 20261118: 1 }, ...options });
+const move = (saved, date, locked = new Set()) => ({ anchor: date, bookings: rollPlan({
+  bookings: day(date, { kept: saved.bookings.filter((b) => locked.has(b.id)) }), anchor: date, saved, taken: new Set(saved.bookings.map((b) => b.id)), locked,
+}) });
+
+test('the 12 months move with today, and most bookings keep their id (spec bms/0045)', () => {
+  const saved = { anchor, bookings: plan }, next = move(saved, datePlus(anchor, 3)), before = new Map(plan.map((b) => [b.id, b]));
+  const content = (b) => ({ ...b, id: undefined, createdAt: undefined });
+  assert.deepEqual(next.bookings.map(content), day(next.anchor).map(content), 'the bookings are those of a fresh plan');
+  assert.equal(new Set(next.bookings.map((b) => b.id)).size, next.bookings.length);
+  const same = next.bookings.filter((b) => before.has(b.id));
+  assert(same.length > plan.length * 0.9, `${same.length} of ${plan.length} kept their id`);
+  for (const b of same) assert.deepEqual(content(b), content(before.get(b.id)), 'a kept id never changes what it stands for');
+  for (const b of next.bookings) {
+    assert(isDemoBooking(b));
+    if (b.date < next.anchor) assert(['completed', 'cancelled'].includes(b.state), b.bookingNo);
+  }
+  // A trip that was ahead and is today's is written again: its job order is now Distributed.
+  for (const b of next.bookings.filter((x) => x.date === next.anchor)) assert(!before.has(b.id));
+  assert.deepEqual(move(next, next.anchor), next, 'moving to the same day changes nothing');
+  const stored = { ...next, bookings: next.bookings.map((b) => Object.fromEntries(Object.entries(b).reverse())) };
+  assert.deepEqual(move(stored, next.anchor).bookings.map((b) => b.id), next.bookings.map((b) => b.id), 'the stored key order does not matter');
+});
+
+test('a booking someone worked on keeps its place and number, and gets no twin (spec bms/0045)', () => {
+  const mine = [plan.find((b) => b.date === anchor), plan.find((b) => b.date > anchor && b.state === 'assigned'), plan.find((b) => b.date > datePlus(anchor, -300))];
+  const locked = new Set(mine.map((b) => b.id));
+  let current = { anchor, bookings: plan };
+  for (const ahead of [1, 5, 20]) {
+    current = move(current, datePlus(anchor, ahead), locked);
+    assert.equal(new Set(current.bookings.map((b) => b.bookingNo)).size, current.bookings.length, 'no number twice');
+    for (const b of mine) {
+      assert.deepEqual(current.bookings.filter((x) => x.id === b.id), [b], 'exactly as planned');
+      const slot = (x) => x.date === b.date && x.truckType === b.truckType && x.garage === b.garage;
+      assert.equal(current.bookings.filter(slot).length, Math.max(1, day(current.anchor).filter(slot).length), 'no extra job that day');
+    }
+  }
+  // When the seeds write something new, everything else is written again once.
+  const rewritten = rollPlan({ bookings: day(anchor, { kept: mine }), anchor, saved: { anchor, bookings: plan }, taken: new Set(plan.map((b) => b.id)), locked, rewrite: true });
+  const before = new Set(plan.map((b) => b.id));
+  assert.deepEqual(rewritten.filter((b) => before.has(b.id)).map((b) => b.id).sort(), [...locked].sort());
+  const reserved = day(anchor, { reserved: [plan[0].bookingNo] });
+  assert(!reserved.some((b) => b.bookingNo === plan[0].bookingNo));
 });
 
 test('every seed carries the identical shared helper', async () => {

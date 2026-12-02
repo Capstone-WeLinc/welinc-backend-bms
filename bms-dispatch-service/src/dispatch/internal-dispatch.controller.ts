@@ -38,6 +38,31 @@ export class InternalDispatchController {
     if (!ids.length) return [];
     return this.prisma.dispatchAssignment.findMany({ where: { bookingUuid: { in: ids as string[] }, state: 'CONFIRMED' } });
   }
+  /**
+   * Spec bms/0045, the demo seed: which of these bookings have a trip or job order someone edited or
+   * made in the app, so the seed leaves their bookings alone.
+   */
+  @Post('demo-edited')
+  async demoEdited(@Body() body: { bookingUuids?: unknown }, @Headers('x-bms-service-key') key: string) {
+    this.authenticate(key);
+    const ids = body?.bookingUuids;
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))) {
+      throw new BadRequestException('bookingUuids must be up to 1000 booking UUIDs');
+    }
+    const where = { bookingUuid: { in: ids as string[] } };
+    const [assignments, orders, seeded] = await Promise.all([
+      this.prisma.dispatchAssignment.findMany({ where }),
+      this.prisma.dispatchJobOrder.findMany({ where }),
+      this.prisma.demoSeedRecord.findMany({ where, select: { tableName: true, recordId: true } }),
+    ]);
+    const owned = new Set(seeded.map((row) => `${row.tableName}:${row.recordId}`));
+    const changed = (row: { createdAt: Date; updatedAt: Date }) => row.updatedAt.getTime() !== row.createdAt.getTime();
+    const edited = [
+      ...assignments.filter((row) => !owned.has(`dispatch_assignments:${row.id}`) || changed(row) || row.state !== 'CONFIRMED'),
+      ...orders.filter((row) => !owned.has(`dispatch_job_orders:${row.id}`) || changed(row) || row.state !== 'ACTIVE' || row.needsUpdate),
+    ];
+    return { bookingUuids: [...new Set(edited.map((row) => row.bookingUuid))] };
+  }
   @Get('job-orders/:bookingUuid')
   async jobOrder(@Param('bookingUuid') bookingUuid: string, @Headers('x-bms-service-key') key: string) {
     this.authenticate(key);

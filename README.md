@@ -71,8 +71,9 @@ a truck of its type, a driver and helpers; completion adds work outcomes and
 payments. The projection worker brings them into analytics. Dispatch and
 completion read bookings and trips through the internal APIs, so the services
 must be running. Reruns add only what is missing and never overwrite edits or
-bring back deletions; booking plans again only when the bookable fleet changes
-(or with `BMS_SEED_REPLAN=1`). It never creates trucks or auth accounts. From
+bring back deletions; booking plans again when the day or the bookable fleet
+changes (or with `BMS_SEED_REPLAN=1`), so the 12 months move with today (spec
+bms/0045). It never creates trucks or auth accounts. From
 this root, `npm run seed` runs the four in the local containers. All seed
 entrypoints reject production without the job-only `SEED_ALLOW=staging` override.
 

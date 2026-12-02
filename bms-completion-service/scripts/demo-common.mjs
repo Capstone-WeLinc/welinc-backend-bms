@@ -5,6 +5,8 @@ import { createRequire } from 'node:module';
 
 export const DATASET = 'bms-demo-v3';
 export const MANILA = 'Asia/Manila';
+/** Raise it when the seeds write something new: the next plan then rewrites every demo booking nobody touched (spec bms/0045). */
+export const PLAN_FORMAT = 2;
 
 export function seedError(code) { const error = new Error(code); error.seedCode = code; return error; }
 
@@ -20,7 +22,8 @@ export function seedId(kind, key) {
 export const demoBookingId = (bookingNo, createdAt) => seedId('booking', `${bookingNo}|${new Date(createdAt).toISOString()}`);
 export const isDemoBooking = (booking) => Boolean(booking?.bookingNo && booking.createdAt) && booking.id === demoBookingId(booking.bookingNo, booking.createdAt);
 
-export const manilaToday = () => new Date().toLocaleDateString('en-CA', { timeZone: MANILA });
+/** The seed's today: Manila's, or the date a seed job pins so all three services agree (spec bms/0045). */
+export const manilaToday = () => process.env.BMS_SEED_ANCHOR_DATE || new Date().toLocaleDateString('en-CA', { timeZone: MANILA });
 export function datePlus(day, offset) { return new Date(Date.parse(`${day}T00:00:00Z`) + offset * 86400000).toISOString().slice(0, 10); }
 export function daysBetween(from, to) { return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000); }
 /** A Manila wall-clock time on a date, as an ISO timestamp. */
@@ -141,6 +144,19 @@ const FIRST = ['Maria', 'Jose', 'Ana', 'Juan', 'Kristine', 'Mark', 'Angelica', '
 const LAST = ['Santos', 'Reyes', 'Cruz', 'Bautista', 'Ocampo', 'Garcia', 'Mendoza', 'Torres', 'Tomas', 'Andrada', 'Castillo', 'Flores', 'Villanueva', 'Ramos', 'Rivera', 'Aquino', 'Navarro', 'Salazar', 'Mercado', 'Domingo', 'Gutierrez', 'Pascual', 'Soriano', 'Valdez', 'Lim', 'Tan', 'Go', 'Sy', 'Dela Rosa', 'De Guzman'];
 const BUSINESS_NAMES = ['Marikina', 'Rizal', 'Golden', 'Sto. Niño', 'Pasig', 'St. Joseph', 'Bagong Silang', 'Southview', 'Northgate', 'Laguna', 'Bulacan', 'Kalayaan', 'Mabuhay', 'Sampaguita', 'Pacific'];
 const BUSINESS_KINDS = ['Hardware Supply', 'Furniture Trading', 'Bakeshop', 'Printing Services', 'Trading', 'Merchandising', 'Enterprises', 'Office Solutions', 'Appliance Center', 'Pharmacy', 'Electrical Supply', 'Water Refilling Station', 'Dental Clinic', 'Learning Center', 'Food Products'];
+/**
+ * Customers drawn with a name an earlier one has get their own email (spec bms/0045): two clients
+ * never share one. The first keeps the plain address.
+ */
+function ownEmails(list) {
+  const used = new Set();
+  for (const customer of list) {
+    const [name, domain] = customer.email.split('@');
+    for (let n = 2; used.has(customer.email); n++) customer.email = `${name}.${n}@${domain}`;
+    used.add(customer.email);
+  }
+  return list;
+}
 const slug = (text) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '');
 function person(index) {
   const r = random(`person:${index}`);
@@ -235,9 +251,11 @@ export function bookingDetails(bookingNo, rate, materials) {
  * The whole demo for a fleet, as booking stores it: one plan, written once and then only read back.
  * trucks: [{ id, plate, truckType, garage }] (bookable only); rates: active truck_rates rows;
  * materials: protective materials catalog rows [{ name, price }];
- * lastNumbers: { 'YYYYMMDD': highest real booking number suffix that day }.
+ * lastNumbers: { 'YYYYMMDD': highest real booking number suffix that day };
+ * kept: earlier planned bookings to leave as they are, each in the place of the job planned for its
+ * truck and day; reserved: booking numbers not to use (spec bms/0045).
  */
-export function planDemo({ anchor, trucks, rates, materials, lastNumbers = {} }) {
+export function planDemo({ anchor, trucks, rates, materials, lastNumbers = {}, kept = [], reserved = [] }) {
   if (!materials?.length) throw seedError('PROTECTIVE_MATERIALS_CATALOG_EMPTY');
   const catalog = [...materials].map((m) => ({ name: m.name, price: Number(m.price) })).sort((a, b) => a.name.localeCompare(b.name));
   const buckets = new Map();
@@ -246,7 +264,7 @@ export function planDemo({ anchor, trucks, rates, materials, lastNumbers = {} })
     buckets.set(key, { truckType: truck.truckType, garage: truck.garage, count: (buckets.get(key)?.count ?? 0) + 1 });
   }
   const bucketList = [...buckets.values()].sort((a, b) => `${a.truckType}|${a.garage}`.localeCompare(`${b.truckType}|${b.garage}`));
-  const people = Array.from({ length: 260 }, (_, i) => person(i)), businesses = Array.from({ length: 70 }, (_, i) => business(i));
+  const people = ownEmails(Array.from({ length: 260 }, (_, i) => person(i))), businesses = ownEmails(Array.from({ length: 70 }, (_, i) => business(i)));
   const planned = [];
   for (let offset = -HISTORY_DAYS; offset <= FUTURE_DAYS; offset++) {
     const day = datePlus(anchor, offset), r = random(`day:${day}`);
@@ -293,17 +311,58 @@ export function planDemo({ anchor, trucks, rates, materials, lastNumbers = {} })
       }
     }
   }
+  const held = new Set(kept);
+  for (const item of kept) {
+    if (item.date < datePlus(anchor, -HISTORY_DAYS) || item.date > datePlus(anchor, FUTURE_DAYS)) continue;
+    const slot = planned.filter((p) => !held.has(p) && p.date === item.date && p.truckType === item.truckType && p.garage === item.garage);
+    const twin = slot.find((p) => p.client === item.client && p.createdAt.slice(0, 16) === item.createdAt.slice(0, 16)) ?? slot.find((p) => p.client === item.client) ?? slot[0];
+    if (twin) planned[planned.indexOf(twin)] = item; else planned.push(item);
+  }
   // Booking numbers follow the day each booking was made, after any real booking that day.
   planned.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const next = {};
+  const next = {}, used = new Set([...reserved, ...kept.map((item) => item.bookingNo)]);
   for (const item of planned) {
+    if (held.has(item)) continue;
     const prefix = item.createdDate.replaceAll('-', '');
-    next[prefix] = (next[prefix] ?? Number(lastNumbers[prefix] ?? 0)) + 1;
-    item.bookingNo = `BN-${prefix}-${String(next[prefix]).padStart(5, '0')}`;
+    do {
+      next[prefix] = (next[prefix] ?? Number(lastNumbers[prefix] ?? 0)) + 1;
+      item.bookingNo = `BN-${prefix}-${String(next[prefix]).padStart(5, '0')}`;
+    } while (used.has(item.bookingNo));
     item.id = demoBookingId(item.bookingNo, item.createdAt);
     Object.assign(item, bookingDetails(item.bookingNo, item.rate, catalog));
   }
   return planned.sort((a, b) => `${a.date} ${dispatchTime(a.time)} ${a.bookingNo}`.localeCompare(`${b.date} ${dispatchTime(b.time)} ${b.bookingNo}`));
+}
+/** What the three seeds write for a planned booking, as of a plan's today. */
+function written({ id, createdAt, ...item }, anchor) {
+  const assigned = ['assigned', 'completed'].includes(item.state);
+  return JSON.stringify([
+    Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1)),
+    assigned && item.date <= anchor, // dispatch: its job order is distributed
+    item.state === 'completed' && !item.paid && daysBetween(item.date, anchor) <= 2, // completion: still open
+  ]);
+}
+/**
+ * Carry a stored plan over to a new one (spec bms/0045). A booking both plans have keeps its id while
+ * nothing about it changes. One that changes (an assigned trip now done) gets a new id, from a later
+ * second in the time it was made, so each service replaces its rows. A locked booking (edited or
+ * deleted by someone; planDemo's kept) stays exactly as it was planned.
+ * taken: ids of every demo booking the ledger still holds; locked: those nobody may replace;
+ * rewrite: give every other one a new id, because the seeds write more than they did.
+ */
+export function rollPlan({ bookings, anchor, saved, taken = new Set(), locked = new Set(), rewrite = false }) {
+  const minute = (item) => `${item.bookingNo}|${item.createdAt.slice(0, 16)}`;
+  const before = new Map((saved?.bookings ?? []).map((item) => [minute(item), item]));
+  return bookings.map((item) => {
+    const old = before.get(minute(item));
+    if (!old || locked.has(item.id)) return item;
+    if (!rewrite && written(old, saved.anchor) === written(item, anchor)) return { ...item, id: old.id, createdAt: old.createdAt };
+    for (let second = 0; ; second++) {
+      const createdAt = new Date(Date.parse(item.createdAt) + second * 1000).toISOString();
+      const id = demoBookingId(item.bookingNo, createdAt);
+      if (id !== old.id && !taken.has(id)) return { ...item, id, createdAt };
+    }
+  });
 }
 /** What changes the plan: which trucks BMS can book and where they are, never their status. */
 export const fleetFingerprint = (trucks) => createHash('sha256').update(JSON.stringify(trucks.map((t) => [t.id, t.truckType, t.garage]).sort())).digest('hex');
@@ -397,12 +456,15 @@ export async function queries(db, list) {
   return results;
 }
 /** Read a BMS service's internal API with the shared service key, retrying while it starts. */
-export async function internal(root, path, { attempts = 5 } = {}) {
+export async function internal(root, path, { attempts = 5, body } = {}) {
   const key = process.env.BMS_INTERNAL_SERVICE_KEY;
   if (!root || !key) throw seedError('INTERNAL_API_SETTINGS_REQUIRED');
   for (let attempt = 1; ; attempt++) {
     try {
-      const response = await fetch(new URL(path, root), { headers: { 'x-bms-service-key': key }, signal: AbortSignal.timeout(30000) });
+      const response = await fetch(new URL(path, root), {
+        headers: { 'x-bms-service-key': key, ...(body && { 'content-type': 'application/json' }) },
+        ...(body && { method: 'POST', body: JSON.stringify(body) }), signal: AbortSignal.timeout(30000),
+      });
       if (response.ok) return await response.json();
       if (response.status < 500) throw seedError(`INTERNAL_API_${response.status}`);
     } catch (error) { if (error.seedCode) throw error; }
