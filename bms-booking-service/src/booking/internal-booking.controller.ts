@@ -31,7 +31,7 @@ export class InternalBookingController {
 
   /** Spec bms/0033: bookings by status within a date range (the scheduling dashboard). */
   @Post('search')
-  search(@Body() body: { statuses?: unknown; dateFrom?: unknown; dateTo?: unknown }, @Headers('x-bms-service-key') key: string) {
+  search(@Body() body: { statuses?: unknown; dateFrom?: unknown; dateTo?: unknown; newestFirst?: unknown }, @Headers('x-bms-service-key') key: string) {
     authenticate(key);
     return this.bookings.search(body);
   }

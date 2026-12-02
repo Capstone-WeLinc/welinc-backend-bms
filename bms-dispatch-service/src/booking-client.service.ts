@@ -11,6 +11,8 @@ export type BookingRecord = {
   hasInsurance?: boolean; requestedPaymentMethod?: string | null; downpayment?: string | number | null;
   additionalServicesAvailed?: unknown;
 };
+export type BookingSummary = { id: string; bookingId: string; bookingNo: string | null; client: string; date: string; status: string; createdAt: string };
+
 @Injectable()
 export class BookingClient {
   private async request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
@@ -41,7 +43,8 @@ export class BookingClient {
 
   list() { return this.request<BookingRecord[]>('/internal/booking'); }
   /** Spec bms/0033: bookings by status within a service date range (a range end is required). */
-  search(input: { statuses: string[]; dateFrom?: string; dateTo: string }) {
+  /** Spec bms/0042: `dateTo` may be left out for open statuses; `newestFirst` lists them as GET /booking does. */
+  search(input: { statuses: string[]; dateFrom?: string; dateTo?: string; newestFirst?: boolean }) {
     return this.request<BookingRecord[]>('/internal/booking/search', 'POST', input);
   }
   /** Spec bms/0032: only these bookings, in batches the booking service accepts. */
@@ -52,7 +55,14 @@ export class BookingClient {
     const answers = await Promise.all(batches.map((batch) => this.request<BookingRecord[]>('/internal/booking/by-ids', 'POST', { ids: batch })));
     return answers.flat();
   }
-  pendingChange(id: string) { return this.request<{ pending: boolean }>(`/internal/booking/${encodeURIComponent(id)}/pending-change`); }
+  /** Spec bms/0042: booking number, client, date and status of many bookings (newest first), 500 at a time. */
+  async summaries(ids: string[]): Promise<BookingSummary[]> {
+    const unique = [...new Set(ids)];
+    const batches: string[][] = [];
+    for (let start = 0; start < unique.length; start += 500) batches.push(unique.slice(start, start + 500));
+    return (await Promise.all(batches.map((batch) => this.request<BookingSummary[]>('/internal/booking/summaries', 'POST', { ids: batch })))).flat();
+  }
+    pendingChange(id: string) { return this.request<{ pending: boolean }>(`/internal/booking/${encodeURIComponent(id)}/pending-change`); }
   get(id: string) { return this.request<BookingRecord>(`/internal/booking/${encodeURIComponent(id)}`); }
   route(pickupAddress: string, deliveryAddress: string) {
     return this.request<{ durationMin: number }>('/internal/booking/route', 'POST', { pickupAddress, deliveryAddress });
