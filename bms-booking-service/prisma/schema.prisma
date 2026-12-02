@@ -53,6 +53,11 @@ model Booking {
   notifications             Notification[]
 
   @@index([createdAt])
+  // The dashboards count by service date and status (spec bms/0033)
+  @@index([date])
+  @@index([status, date])
+  // The analytics projection asks for bookings changed since its last run (spec bms/0037)
+  @@index([updatedAt])
   @@map("bookings")
 }
 

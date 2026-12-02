@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post, UnauthorizedException } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Query, UnauthorizedException } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
 import { BookingService } from './booking.service';
 import { BookingRouteService } from './booking-route.service';
@@ -15,10 +15,11 @@ function authenticate(provided: string | undefined) {
 export class InternalBookingController {
   constructor(private readonly bookings: BookingService, private readonly routes: BookingRouteService) {}
 
+  /** Every booking, or (spec bms/0037, the analytics projection) only those changed since an ISO time. */
   @Get()
-  list(@Headers('x-bms-service-key') key: string) {
+  list(@Headers('x-bms-service-key') key: string, @Query('since') since?: string) {
     authenticate(key);
-    return this.bookings.list();
+    return since === undefined ? this.bookings.list() : this.bookings.changedSince(since);
   }
 
   /** Spec bms/0032: the bookings behind a page of vehicle availability, by id. */
@@ -26,6 +27,13 @@ export class InternalBookingController {
   byIds(@Body() body: { ids?: unknown }, @Headers('x-bms-service-key') key: string) {
     authenticate(key);
     return this.bookings.byIds(body?.ids);
+  }
+
+  /** Spec bms/0033: bookings by status within a date range (the scheduling dashboard). */
+  @Post('search')
+  search(@Body() body: { statuses?: unknown; dateFrom?: unknown; dateTo?: unknown; newestFirst?: unknown }, @Headers('x-bms-service-key') key: string) {
+    authenticate(key);
+    return this.bookings.search(body);
   }
 
   @Post('route')
@@ -39,6 +47,27 @@ export class InternalBookingController {
   pendingChange(@Param('id') id: string, @Headers('x-bms-service-key') key: string) {
     authenticate(key);
     return this.bookings.hasPendingChange(id);
+  }
+
+  /** Spec bms/0038: the post-service list's filter fields for up to 1000 bookings. */
+  @Post('summaries')
+  summaries(@Body() body: { ids?: unknown }, @Headers('x-bms-service-key') key: string) {
+    authenticate(key);
+    return this.bookings.summaries(body?.ids);
+  }
+
+  /** Spec bms/0039: the protective materials catalog (active items), for pricing post-service add-ons. Before `:id`. */
+  @Get('protective-materials')
+  protectiveMaterials(@Headers('x-bms-service-key') key: string) {
+    authenticate(key);
+    return this.bookings.protectiveMaterials();
+  }
+
+  /** Spec bms/0038: one booking by its alias. */
+  @Get('alias/:bookingId')
+  byAlias(@Param('bookingId') bookingId: string, @Headers('x-bms-service-key') key: string) {
+    authenticate(key);
+    return this.bookings.byAlias(bookingId);
   }
 
   @Get(':id')

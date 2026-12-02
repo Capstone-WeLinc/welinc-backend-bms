@@ -11,7 +11,8 @@
     "test:auth": "jest --runInBand --testPathPatterns=\"auth|session\"",
     "seed": "node prisma/seed.mjs && node scripts/seed-demo.mjs",
     "seed:demo": "node scripts/seed-demo.mjs",
-    "test": "jest --runInBand"
+    "test": "jest --runInBand",
+    "backfill:add-on-prices": "node scripts/backfill-add-on-prices.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",
