@@ -23,9 +23,19 @@ function addOnsFor(r, materials) {
 async function actors() {
   const { people } = JSON.parse(await readFile(new URL('../prisma/seeds/people.json', import.meta.url), 'utf8'));
   const actor = (role) => people.find((p) => p.state === 'active' && p.roles.some((r) => r.system === 'BMS' && r.role === role))?.id;
-  const result = { admin: actor('ADMIN'), cs: actor('CUSTOMER_SUPPORT') };
+  const drivers = people.filter((p) => p.state === 'active' && p.roles.some((r) => r.system === 'BMS' && r.role === 'DRIVER')).map((p) => p.id);
+  const result = { admin: actor('ADMIN'), cs: actor('CUSTOMER_SUPPORT'), drivers };
   if (!result.admin || !result.cs) throw seedError('SUITE_ACTORS_REQUIRED');
   return result;
+}
+/** The driver's account on each trip: who submits its post-service form (spec bms/0045). */
+async function driverAccounts(drivers) {
+  const accounts = new Map();
+  await inBatches(drivers, 8, async (userId) => {
+    const trips = await internal(process.env.DISPATCH_API_URL, `/internal/dispatch/team-bookings?userId=${userId}`);
+    for (const bookingUuid of trips.driver) accounts.set(bookingUuid, userId);
+  });
+  return accounts;
 }
 /** Run work over items, a few at a time. */
 async function inBatches(items, size, work) {
@@ -51,11 +61,15 @@ async function main() {
     // The truck and team on each trip, from its job order (only for the jobs still to seed).
     const orders = new Map(await inBatches(completed.filter((b) => assignments.has(b.id)), 8, async (b) =>
       [b.id, (await internal(process.env.DISPATCH_API_URL, `/internal/dispatch/job-orders/${b.id}`)).item]));
+    const driverOf = completed.length ? await driverAccounts(people.drivers) : new Map();
     const result = await transaction(db, async () => {
       await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [DATASET]);
       const stale = await removeStale(db, (bookingUuid) => known.has(bookingUuid), ['refund_requests', 'refunds', 'approval_audit_events', 'collections', 'daily_submissions', 'work_outcomes']);
+      // What was just removed can be written again: a day's submission (spec bms/0045).
+      owned.clear();
+      for (const key of await ownedRecords(db)) owned.add(key);
       let inserted = 0;
-      const days = new Map();
+      const pendingDays = new Set();
       for (const booking of completed) {
         const assignment = assignments.get(booking.id), order = orders.get(booking.id);
         if (!assignment || !order) continue; // no trip on record: nothing to complete
@@ -80,17 +94,15 @@ async function main() {
           additional_materials: addOns.map((item) => item.name), add_on_items: JSON.stringify(addOns), add_on_total: addOnTotal,
           submitted_at: finishedAt, reported_payment_method: reported, reported_add_on_payment: addOns.length ? reported : null,
           finalized: !open, finalized_by: open ? null : people.cs, finalized_at: open ? null : finishedAt,
+          submitted_by: driverOf.get(booking.id) ?? null, last_edited_by: open ? driverOf.get(booking.id) ?? null : people.cs,
           confirm_command_id: seedId('work-command', booking.id), booking_version: 2, created_at: finishedAt, updated_at: finishedAt,
         }, booking.id);
         if (!added) continue;
         inserted++;
         if (open) continue; // no money is collected before Customer Service finalizes
         const payment = paymentFor(booking);
-        const day = days.get(booking.date) ?? { pending: false, paid: false, first: booking.id };
-        days.set(booking.date, day);
         if (payment === 'unpaid') continue;
-        if (payment === 'pending') { day.pending = true; }
-        else day.paid = true;
+        if (payment === 'pending') pendingDays.add(booking.date);
         const collectionId = seedId('collection', booking.id), verified = payment !== 'pending';
         // Paid the way the client booked; COD is collected as cash (spec bms/0040).
         const method = COLLECTION_METHOD[booking.requestedPaymentMethod] ?? weighted(r, [['Cash', 40], ['GCash', 35], ['BDO', 15], ['Xendit', 10]]);
@@ -127,9 +139,18 @@ async function main() {
         }
       }
       // A day is submitted once its collections are all verified; a real submission always wins.
-      for (const [date, day] of days) {
-        if (day.pending || !day.paid) continue;
-        await insertOwned(db, owned, 'daily_submissions', { date, submitted_at: manilaTime(date, 21), submitted_by: people.cs }, day.first);
+      // Counted from every collection of the day, since bookings seeded earlier can share it (spec bms/0045).
+      for (const date of pendingDays) {
+        if (!owned.has(`daily_submissions:${date}`)) continue;
+        await db.query('DELETE FROM daily_submissions WHERE date=$1', [date]);
+        await db.query("DELETE FROM bms_demo_seed_records WHERE table_name='daily_submissions' AND record_id=$1", [date]);
+        owned.delete(`daily_submissions:${date}`);
+      }
+      const { rows: verified } = await db.query(`SELECT c.business_date AS date, min(r.booking_uuid::text) AS first
+        FROM collections c LEFT JOIN bms_demo_seed_records r ON r.table_name='collections' AND r.record_id=c.id::text
+        WHERE c.business_date < $1 GROUP BY 1 HAVING bool_and(c.status='VERIFIED') AND count(r.record_id) > 0`, [today]);
+      for (const { date, first } of verified) {
+        await insertOwned(db, owned, 'daily_submissions', { date, submitted_at: manilaTime(date, 21), submitted_by: people.cs }, first);
       }
       return { inserted, ...stale };
     });

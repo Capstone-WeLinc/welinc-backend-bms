@@ -59,6 +59,38 @@ export class InternalCompletionController {
       return { withdrawn: true, refundRequestsCreated };
     });
   }
+  /**
+   * Spec bms/0045, the demo seed: which of these bookings have a work record, payment or refund someone
+   * edited or made in the app (every payment decision leaves an audit event), so the seed leaves
+   * their bookings alone.
+   */
+  @Post('demo-edited')
+  async demoEdited(@Body() body: { bookingUuids?: unknown }, @Headers('x-bms-service-key') key: string) {
+    this.authenticate(key);
+    const ids = body?.bookingUuids;
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))) {
+      throw new BadRequestException('bookingUuids must be up to 1000 booking UUIDs');
+    }
+    const where = { bookingUuid: { in: ids as string[] } };
+    const [work, collections, requests, seeded] = await Promise.all([
+      this.prisma.workOutcome.findMany({ where, select: { bookingUuid: true, createdAt: true, updatedAt: true } }),
+      this.prisma.collection.findMany({ where, select: { id: true, bookingUuid: true } }),
+      this.prisma.refundRequest.findMany({ where, select: { id: true, bookingUuid: true } }),
+      this.prisma.demoSeedRecord.findMany({ where, select: { tableName: true, recordId: true } }),
+    ]);
+    const refunds = await this.prisma.refund.findMany({ where: { collectionId: { in: collections.map((row) => row.id) } }, select: { id: true, collectionId: true } });
+    const bookingOf = new Map([...collections, ...requests].map((row) => [row.id, row.bookingUuid]));
+    for (const row of refunds) bookingOf.set(row.id, bookingOf.get(row.collectionId)!);
+    const audits = await this.prisma.approvalAuditEvent.findMany({ where: { itemId: { in: [...bookingOf.keys()] } }, select: { id: true, itemId: true } });
+    const owned = new Set(seeded.map((row) => `${row.tableName}:${row.recordId}`));
+    return { bookingUuids: [...new Set([
+      ...work.filter((row) => !owned.has(`work_outcomes:${row.bookingUuid}`) || row.updatedAt.getTime() !== row.createdAt.getTime()).map((row) => row.bookingUuid),
+      ...collections.filter((row) => !owned.has(`collections:${row.id}`)).map((row) => row.bookingUuid),
+      ...requests.filter((row) => !owned.has(`refund_requests:${row.id}`)).map((row) => row.bookingUuid),
+      ...refunds.filter((row) => !owned.has(`refunds:${row.id}`)).map((row) => bookingOf.get(row.id)!),
+      ...audits.filter((row) => !owned.has(`approval_audit_events:${row.id}`)).map((row) => bookingOf.get(row.itemId)!),
+    ])] };
+  }
   @Get('read-model')
   async readModel(@Headers('x-bms-service-key') key: string) {
     const expected = process.env.BMS_INTERNAL_SERVICE_KEY;
