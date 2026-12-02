@@ -1,4 +1,4 @@
-import { ConflictException, Controller, Get, Headers, Param, Post, Body, Query, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Controller, Get, Headers, Param, Post, Body, Query, UnauthorizedException } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma.service';
 import { DispatchService } from './dispatch.service';
@@ -14,10 +14,29 @@ export class InternalDispatchController {
     if (!expected || expected.length < 32 || !key || Buffer.byteLength(key) !== Buffer.byteLength(expected) ||
       !timingSafeEqual(Buffer.from(key), Buffer.from(expected))) throw new UnauthorizedException();
   }
+  /**
+   * Every confirmed assignment, or (spec bms/0037, the analytics projection) every assignment in any
+   * state that changed since an ISO time, so the projection also sees one that stopped being confirmed.
+   */
   @Get('assignments')
-  list(@Headers('x-bms-service-key') key: string) {
+  list(@Headers('x-bms-service-key') key: string, @Query('since') since?: string) {
     this.authenticate(key);
-    return this.prisma.dispatchAssignment.findMany({ where: { state: 'CONFIRMED' } });
+    if (since === undefined) return this.prisma.dispatchAssignment.findMany({ where: { state: 'CONFIRMED' } });
+    const from = new Date(since);
+    if (Number.isNaN(from.getTime())) throw new BadRequestException('since must be an ISO date and time');
+    return this.prisma.dispatchAssignment.findMany({ where: { changedAt: { gte: from } } });
+  }
+
+  /** Spec bms/0037: the confirmed assignments of up to 1000 bookings, for the analytics projection. */
+  @Post('assignments/by-bookings')
+  byBookings(@Body() body: { bookingUuids?: unknown }, @Headers('x-bms-service-key') key: string) {
+    this.authenticate(key);
+    const ids = body?.bookingUuids;
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))) {
+      throw new BadRequestException('bookingUuids must be up to 1000 booking UUIDs');
+    }
+    if (!ids.length) return [];
+    return this.prisma.dispatchAssignment.findMany({ where: { bookingUuid: { in: ids as string[] }, state: 'CONFIRMED' } });
   }
   @Get('job-orders/:bookingUuid')
   async jobOrder(@Param('bookingUuid') bookingUuid: string, @Headers('x-bms-service-key') key: string) {
@@ -47,6 +66,16 @@ export class InternalDispatchController {
   async postServiceReady(@Headers('x-bms-service-key') key: string) {
     this.authenticate(key);
     return { bookingUuids: await this.dispatch.postServiceReadyBookingUuids() };
+  }
+  /** Spec bms/0033: the same check for only these bookings (up to 1000). */
+  @Post('post-service-ready')
+  async postServiceReadyFor(@Body() body: { bookingUuids?: unknown }, @Headers('x-bms-service-key') key: string) {
+    this.authenticate(key);
+    const ids = body?.bookingUuids;
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))) {
+      throw new BadRequestException('bookingUuids must be up to 1000 booking UUIDs');
+    }
+    return { bookingUuids: ids.length ? await this.dispatch.postServiceReadyBookingUuids(ids as string[]) : [] };
   }
   @Get('booking-state/:bookingUuid')
   async bookingState(@Param('bookingUuid') bookingUuid: string, @Headers('x-bms-service-key') key: string) {

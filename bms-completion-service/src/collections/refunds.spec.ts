@@ -307,11 +307,11 @@ describe('Refunds', () => {
 });
 
 describe('A refund closes the money (Daily Sales does not ask to collect it again)', () => {
-  /** Adds what Daily Sales needs: a verified Post-Service record, the booking, and dispatch readiness. */
-  function withDailySales(t: ReturnType<typeof setup>) {
+  /** Adds what Daily Sales needs: a finalized Post-Service record, the booking, and dispatch readiness. */
+  function withDailySales(t: ReturnType<typeof setup>, work: Record<string, unknown> = {}) {
     t.prisma.workOutcome = table([{
       bookingUuid: BOOKING, status: 'COMPLETED', arrivalTime: '08:00', issueReported: false, issueDetails: null,
-      finalizedAt: new Date(), updatedAt: new Date(), finalizedBy: CS,
+      finalized: true, addOnTotal: '0.00', finalizedAt: new Date(), updatedAt: new Date(), finalizedBy: CS, ...work,
     }]);
     const record = {
       id: BOOKING, bookingId: 'B-001', bookingNo: 'BK-001', client: 'Juan', service: 'Lipat Bahay', date: '2026-11-20',
@@ -347,5 +347,45 @@ describe('A refund closes the money (Daily Sales does not ask to collect it agai
     await expect(withDailySales(t).create({
       idempotencyKey: randomUUID(), bookingId: BOOKING, amount: '250', method: 'Cash', reference: 'R-2',
     }, CS)).rejects.toThrow('already fully paid');
+  });
+});
+
+describe('Daily Sales after Customer Service finalizes (spec bms/0039)', () => {
+  function daily(t: ReturnType<typeof setup>, work: Record<string, unknown>, booking: Record<string, unknown> = {}) {
+    t.prisma.workOutcome = table([{
+      bookingUuid: BOOKING, status: 'COMPLETED', arrivalTime: '08:00', issueReported: false, issueDetails: null,
+      finalized: true, addOnTotal: '0.00', finalizedAt: new Date(), updatedAt: new Date(), finalizedBy: CS,
+      reportedPaymentMethod: null, ...work,
+    }]);
+    const record = {
+      id: BOOKING, bookingId: 'B-001', bookingNo: 'BK-001', client: 'Juan', service: 'Lipat Bahay', date: '2026-11-20',
+      status: 'Completed', version: 1, amount: '3000.00', downpayment: null, requestedPaymentMethod: 'GCash', ...booking,
+    };
+    const bookings: any = { list: async () => [record], resolve: async () => record, get: async () => record, command: async () => ({}) };
+    const dispatch: any = { postServiceReadyBookingUuids: async () => [BOOKING], snapshot: async () => ({}) };
+    return new CollectionsService(t.prisma, bookings, dispatch);
+  }
+
+  it('lists nothing and records nothing until the record is finalized', async () => {
+    const t = setup();
+    const service = daily(t, { finalized: false, finalizedBy: null, finalizedAt: null });
+    expect(await service.drafts()).toEqual([]);
+    await expect(service.create({ idempotencyKey: randomUUID(), bookingId: BOOKING, amount: '100', method: 'Cash', reference: 'R-1' }, CS))
+      .rejects.toThrow('Finalize the Post-Service record');
+  });
+
+  it('collects the booking amount plus the add-ons, less the down payment, in one row for the finalizer', async () => {
+    const t = setup();
+    const service = daily(t, { addOnTotal: '530.00', reportedPaymentMethod: 'BDO' }, { downpayment: '1000.00' });
+    const drafts = await service.drafts(CS);
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0]).toMatchObject({ amount: 2530, method: 'BDO' });
+    expect(await service.drafts(ADMIN)).toEqual([]); // another user's draft
+    await expect(service.create({ idempotencyKey: randomUUID(), bookingId: BOOKING, amount: '2530.01', method: 'BDO', reference: 'R-1' }, CS))
+      .rejects.toThrow('exceeds');
+    // The full amount passes the balance check (the stand-in tables stop it later, at the notice)
+    await service.create({ idempotencyKey: randomUUID(), bookingId: BOOKING, amount: '2530', method: 'BDO', reference: 'R-1' }, CS)
+      .catch((error: Error) => expect(error.message).not.toMatch(/exceeds|fully paid|Finalize/));
+    expect(t.prisma.collection.rows.some((row: Row) => Number(row.amount) === 2530)).toBe(true);
   });
 });
