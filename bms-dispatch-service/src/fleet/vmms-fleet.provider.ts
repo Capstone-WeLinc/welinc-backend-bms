@@ -22,6 +22,7 @@ import type { Driver } from "@prisma/client";
 import type {
   AssignmentResources,
   DriverRecord,
+  FleetVehicleSnapshot,
   FleetProvider,
   FleetSource,
   GarageRecord,
@@ -42,6 +43,7 @@ export type FleetVehicle = {
   capacity: number;
   odometer: number;
   status: "AVAILABLE" | "UNDER_REPAIR" | "UNDER_MAINTENANCE";
+  availabilityVersion: number;
   garageId: string | null;
   updatedAt: string;
 };
@@ -52,10 +54,10 @@ const unavailable = () =>
     code: "FLEET_UNAVAILABLE",
     message: "Fleet service unavailable",
   });
-const vehicleUnavailable = () =>
+const vehicleUnavailable = (message: string) =>
   new ConflictException({
     code: "VEHICLE_UNAVAILABLE",
-    message: "Vehicle is unavailable",
+    message,
   });
 @Injectable()
 export class VmmsFleetProvider implements FleetProvider {
@@ -172,6 +174,34 @@ export class VmmsFleetProvider implements FleetProvider {
       };
     });
   }
+  async freshFleetSnapshot(): Promise<FleetVehicleSnapshot[]> {
+    const answer = await this.ask<{ vehicles: FleetVehicle[] }>(VEHICLES_PATH);
+    if (!Array.isArray(answer.vehicles)) throw unavailable();
+    const snapshot = answer.vehicles.map((vehicle) => {
+      if (
+        !vehicle.id ||
+        !vehicle.plateNumber ||
+        !Number.isInteger(vehicle.availabilityVersion) ||
+        vehicle.availabilityVersion < 1 ||
+        !Number.isFinite(Date.parse(vehicle.updatedAt)) ||
+        !["AVAILABLE", "UNDER_REPAIR", "UNDER_MAINTENANCE"].includes(vehicle.status)
+      ) {
+        throw unavailable();
+      }
+      return {
+        id: vehicle.id,
+        plateNumber: vehicle.plateNumber,
+        status: vehicle.status,
+        availabilityVersion: vehicle.availabilityVersion,
+        updatedAt: vehicle.updatedAt,
+      };
+    });
+    const value = { vehicles: answer.vehicles };
+    this.cache.set(VEHICLES_PATH, { until: Date.now() + 30_000, value });
+    this.lastGood.set(VEHICLES_PATH, { at: Date.now(), value });
+    this.servedStale.delete(VEHICLES_PATH);
+    return snapshot;
+  }
   private mapDriver({ row: d, person }: Linked<Driver>): DriverRecord {
     return {
       id: d.id,
@@ -202,10 +232,24 @@ export class VmmsFleetProvider implements FleetProvider {
         `/vmms/fleet/vehicles/${encodeURIComponent(vehicleId)}`,
       );
     } catch (error) {
-      if (error instanceof NotFoundException) throw vehicleUnavailable();
+      if (error instanceof NotFoundException) {
+        const lifecycle = await this.prisma.vmmsVehicleLifecycle.findUnique({
+          where: { vehicleId },
+          select: { changeType: true },
+        });
+        const message = lifecycle?.changeType === "VEHICLE_DEACTIVATED"
+          ? "Vehicle was deactivated in VMMS"
+          : lifecycle?.changeType === "VEHICLE_DELETED"
+            ? "Vehicle was deleted from VMMS"
+            : "Vehicle is no longer available in VMMS";
+        throw vehicleUnavailable(message);
+      }
       throw error;
     }
-    if (vehicle.status !== "AVAILABLE") throw vehicleUnavailable();
+    if (vehicle.status !== "AVAILABLE") {
+      const state = vehicle.status === "UNDER_REPAIR" ? "under repair" : "under maintenance";
+      throw vehicleUnavailable(`Vehicle is ${state} in VMMS`);
+    }
     const [profile, drivers] = await Promise.all([
       this.prisma.vehicleDispatchProfile.findUnique({ where: { vehicleId } }),
       this.drivers(),

@@ -344,7 +344,14 @@ export class FleetService {
     let driverName = '';
     if (!subcon) {
       const { vehicle, driver } = await this.provider.assignmentResources(vehicleId!, driverId!);
-      if (!vehicle || vehicle.status !== 'AVAILABLE') throw new ConflictException({code:'VEHICLE_UNAVAILABLE',message:'Vehicle is unavailable'});
+      if (!vehicle || vehicle.status !== 'AVAILABLE') {
+        const state = vehicle?.status === 'UNDER_REPAIR'
+          ? 'under repair'
+          : vehicle?.status === 'UNDER_MAINTENANCE'
+            ? 'under maintenance'
+            : 'no longer available in VMMS';
+        throw new ConflictException({ code: 'VEHICLE_UNAVAILABLE', message: `Vehicle is ${state}` });
+      }
       if (!driver || !['Available', 'On Duty'].includes(driver.status ?? 'Available')) {
         throw new BadRequestException('Driver is unavailable');
       }

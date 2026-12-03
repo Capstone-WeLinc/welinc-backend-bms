@@ -3,6 +3,7 @@ import { ConflictException, Inject, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma.service';
 import { FLEET_PROVIDER, type FleetProvider } from '../../fleet/fleet-provider';
+import { VmmsFlowAService } from './vmms-flow-a.service';
 import type { EventAccepted, FleetChangeDto, VehicleAvailabilityDto } from './vmms-events.dto';
 
 type Route = 'vehicle-availability' | 'fleet-changes';
@@ -29,25 +30,13 @@ export class VmmsEventsService {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(FLEET_PROVIDER) private readonly fleet: FleetProvider,
+    private readonly flowA: VmmsFlowAService,
   ) {}
 
   /** Route A2: stores the truck's status unless a higher version is already in. */
   async vehicleAvailability(dto: VehicleAvailabilityDto): Promise<EventAccepted> {
     const hash = bodyHash([dto.eventId, dto.eventVersion, dto.vmmsVehicleId, dto.vehiclePlate, dto.status, dto.occurredAt]);
-    const answer = await this.once('vehicle-availability', dto.eventId, hash, async (tx) => {
-      // One statement, so two messages for one truck can't both win: a lower or equal version
-      // leaves the row as it is (the message still counts as applied)
-      await tx.$executeRaw`
-        INSERT INTO "vmms_vehicle_statuses" ("vehicle_id", "plate_number", "status", "event_version", "occurred_at", "updated_at")
-        VALUES (${dto.vmmsVehicleId}::uuid, ${dto.vehiclePlate}, ${dto.status}, ${dto.eventVersion}, ${new Date(dto.occurredAt)}, now())
-        ON CONFLICT ("vehicle_id") DO UPDATE SET
-          "plate_number" = EXCLUDED."plate_number",
-          "status" = EXCLUDED."status",
-          "event_version" = EXCLUDED."event_version",
-          "occurred_at" = EXCLUDED."occurred_at",
-          "updated_at" = now()
-        WHERE "vmms_vehicle_statuses"."event_version" < EXCLUDED."event_version"`;
-    });
+    const answer = await this.once('vehicle-availability', dto.eventId, hash, (tx) => this.flowA.applyAvailability(tx, dto));
     if (!answer.duplicate) this.fleet.forgetCached();
     return answer;
   }
@@ -55,7 +44,7 @@ export class VmmsEventsService {
   /** Route A3: a truck or garage changed. Nothing in the body is trusted beyond the ids. */
   async fleetChange(dto: FleetChangeDto): Promise<EventAccepted> {
     const hash = bodyHash([dto.eventId, dto.entityType, dto.entityId, dto.changeType, dto.occurredAt]);
-    const answer = await this.once('fleet-changes', dto.eventId, hash, async () => undefined);
+    const answer = await this.once('fleet-changes', dto.eventId, hash, (tx) => this.flowA.applyFleetChange(tx, dto));
     if (!answer.duplicate) {
       this.fleet.forgetCached();
       this.logger.log(`VMMS ${dto.changeType} ${dto.entityType} ${dto.entityId}: the next fleet read goes to VMMS`);

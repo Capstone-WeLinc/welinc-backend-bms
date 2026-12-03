@@ -1,12 +1,25 @@
 import { Controller, Get, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { BmsRoles, DispatchAuthGuard } from '../dispatch-auth.guard';
 import { DispatchService } from './dispatch.service';
+import { VmmsFlowAService } from '../integrations/vmms/vmms-flow-a.service';
 
 @Controller('dispatch')
 @UseGuards(DispatchAuthGuard)
 @BmsRoles('ADMIN', 'OPERATIONS')
 export class DispatchController {
-  constructor(private readonly dispatch: DispatchService) {}
+  constructor(private readonly dispatch: DispatchService, private readonly flowA: VmmsFlowAService) {}
+
+  @Get('vmms-impacts')
+  @BmsRoles('ADMIN', 'OPERATIONS', 'CUSTOMER_SUPPORT')
+  vmmsImpacts(@Query('bookingUuids') bookingUuids = '') {
+    return this.dispatch.vmmsImpacts(bookingUuids ? bookingUuids.split(',') : []);
+  }
+
+  @Get('vmms-reconciliation')
+  @BmsRoles('ADMIN')
+  vmmsReconciliation() {
+    return this.flowA.reconciliationState();
+  }
 
   /** Optional `from`/`to` (YYYY-MM-DD) limit it to those service dates (spec bms/0034, the demand forecast). */
   @Get('assignments')

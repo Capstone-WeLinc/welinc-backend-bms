@@ -205,9 +205,12 @@ test('under maintenance and repair vehicles cannot be assigned', async () => {
   const provider = new FakeFleetProvider();
   const deps = dependencies(provider);
   const service = new FleetService(deps.prisma, directory(), deps.bookings, provider, deps.availability);
-  for (const status of ['UNDER_MAINTENANCE', 'UNDER_REPAIR']) {
+  for (const [status, reason] of [
+    ['UNDER_MAINTENANCE', /Vehicle is under maintenance/],
+    ['UNDER_REPAIR', /Vehicle is under repair/],
+  ]) {
     provider.vehicleStatus = status;
-    await assert.rejects(service.checkAssignment(vehicleId, driverId, [helperId]), /Vehicle is unavailable/);
+    await assert.rejects(service.checkAssignment(vehicleId, driverId, [helperId]), reason);
   }
 });
 
