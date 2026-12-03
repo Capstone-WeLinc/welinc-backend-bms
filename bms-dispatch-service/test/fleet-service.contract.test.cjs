@@ -84,13 +84,22 @@ function dependencies(provider, assignments = [assignment()], bookingRows = [boo
       vehicleAvailabilitySampleVehicle: { findMany: async () => [] },
       helper: { findMany: async () => [{ id: helperId, userId: helperUser, isActive: true, crewStatus: 'Available' }] },
     },
+    availability: {
+      forDate: async (_type, ids) => new Map(ids.map((id) => [id, {
+        status: id === driverId ? 'On Duty' : 'Available',
+        reason: null,
+        availabilityWeekdays: {},
+        availabilityIsSet: true,
+      }])),
+      assertAssignmentAvailability: async () => {},
+    },
   };
 }
 
 test('BMS fleet contract maps provider data and delegates BMS-only driver edits', async () => {
   const provider = new FakeFleetProvider();
   const deps = dependencies(provider);
-  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider);
+  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider, deps.availability);
 
   assert.deepEqual(await service.garages(), [{ id: 'garage-1', name: 'Test Garage' }]);
   assert.equal((await service.vehicles())[0].isAssigned, true);
@@ -113,7 +122,7 @@ test('BMS fleet contract maps provider data and delegates BMS-only driver edits'
 test('a Subcon assignment checks only its helpers, with no truck or driver of ours', async () => {
   const provider = new FakeFleetProvider();
   const deps = dependencies(provider);
-  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider);
+  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider, deps.availability);
   assert.deepEqual(await service.checkAssignment(null, null, [helperId]), { plateNumber: null });
   await assert.rejects(service.checkAssignment(null, null, []), /Required helpers are missing/);
   await assert.rejects(service.checkAssignment(vehicleId, null, [helperId]), /persisted fleet and crew IDs/);
@@ -122,7 +131,7 @@ test('a Subcon assignment checks only its helpers, with no truck or driver of ou
 test('name, email and contact number are edited in the portal, never in BMS', async () => {
   const provider = new FakeFleetProvider();
   const deps = dependencies(provider);
-  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider);
+  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider, deps.availability);
   for (const field of ['fullName', 'email', 'contact']) {
     await assert.rejects(service.updateDriver(driverId, { [field]: 'x' }), /edited in the portal/);
     await assert.rejects(service.updateHelper(helperId, { [field]: 'x' }), /edited in the portal/);
@@ -142,7 +151,7 @@ test('helpers are everyone with the Helper role in Auth, with the account name, 
     person('99999999-9999-4999-8999-999999999999', 'Temporary Helper', ['HELPER'], { temporaryRoles: ['HELPER'] }),
     person('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'An Admin', ['ADMIN']),
   ];
-  const service = new FleetService(deps.prisma, directory(people), deps.bookings, provider);
+  const service = new FleetService(deps.prisma, directory(people), deps.bookings, provider, deps.availability);
   const helpers = await service.helpers();
   assert.deepEqual(created, [{ userId: newHelperUser }], 'a new account gets its BMS row by itself');
   assert.deepEqual(helpers.map((helper) => helper.fullName), ['Another Helper', 'Sample Helper']);
@@ -155,7 +164,7 @@ test('helpers are everyone with the Helper role in Auth, with the account name, 
 test('a helper who lost the role in Auth cannot be assigned', async () => {
   const provider = new FakeFleetProvider();
   const deps = dependencies(provider);
-  const service = new FleetService(deps.prisma, directory([]), deps.bookings, provider);
+  const service = new FleetService(deps.prisma, directory([]), deps.bookings, provider, deps.availability);
   await assert.rejects(service.checkAssignment(vehicleId, driverId, [helperId]), /Helper is unavailable/);
 });
 
@@ -165,7 +174,7 @@ test('crew edits allow a seeded helper to keep or clear optional fields', async 
   let saved;
   deps.prisma.helper.findUnique = async () => ({ id: helperId, userId: helperUser, isActive: true });
   deps.prisma.helper.update = async ({ data }) => { saved = data; };
-  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider);
+  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider, deps.availability);
   await service.updateHelper(helperId, { emergencyName: '', emergencyContact: '' });
   for (const field of ['emergencyName', 'emergencyContact']) assert.equal(saved[field], null);
 });
@@ -174,14 +183,14 @@ test('BMS fleet contract propagates provider outages instead of hiding them', as
   const provider = new FakeFleetProvider();
   provider.assignmentResources = async () => { throw new ServiceUnavailableException('Fake fleet provider unavailable'); };
   const deps = dependencies(provider);
-  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider);
+  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider, deps.availability);
   await assert.rejects(service.checkAssignment(vehicleId, driverId, [helperId]), ServiceUnavailableException);
 });
 
 test('vehicle availability contains only real fleet vehicles and embeds confirmed crew and assignment details', async () => {
   const provider = new FakeFleetProvider();
   const deps = dependencies(provider);
-  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider);
+  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider, deps.availability);
   const rows = await service.vehicleAvailability();
   const real = rows.find((row) => row.id === vehicleId);
   assert.equal(real.driver.name, 'Demo Driver');
@@ -195,7 +204,7 @@ test('vehicle availability contains only real fleet vehicles and embeds confirme
 test('under maintenance and repair vehicles cannot be assigned', async () => {
   const provider = new FakeFleetProvider();
   const deps = dependencies(provider);
-  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider);
+  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider, deps.availability);
   for (const status of ['UNDER_MAINTENANCE', 'UNDER_REPAIR']) {
     provider.vehicleStatus = status;
     await assert.rejects(service.checkAssignment(vehicleId, driverId, [helperId]), /Vehicle is unavailable/);
@@ -215,7 +224,7 @@ test('a truck shows its next job and the ones after it, and only those bookings 
     assignment({ bookingUuid: nextBooking.id, serviceDate: nextBooking.date }),
     assignment({ bookingUuid: laterBooking.id, serviceDate: laterBooking.date }),
   ], [pastBooking, nextBooking, laterBooking]);
-  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider);
+  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider, deps.availability);
   const [row] = await service.vehicleAvailability();
   assert.equal(row.currentAssignment.bookingNumber, 'BN-NEXT');
   assert.deepEqual(row.upcomingSchedule, [{ date: '2999-01-02', time: '08:00', bookingNumber: 'BN-LATER', locationCode: 'CL' }]);
@@ -229,7 +238,7 @@ test('a truck with nothing ahead shows its latest finished job', async () => {
     assignment({ bookingUuid: older.id, serviceDate: older.date }),
     assignment({ bookingUuid: pastBooking.id, serviceDate: pastBooking.date }),
   ], [older, pastBooking]);
-  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider);
+  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider, deps.availability);
   const [row] = await service.vehicleAvailability();
   assert.equal(row.currentAssignment.bookingNumber, 'BN-PAST');
   assert.deepEqual(row.upcomingSchedule, []);
@@ -254,7 +263,7 @@ test('one page of the fleet, with the search and filters applied on the server',
     assignment({ vehicleId: truck(0), bookingUuid: nextBooking.id, serviceDate: nextBooking.date }),
     assignment({ vehicleId: truck(3), bookingUuid: laterBooking.id, serviceDate: laterBooking.date }),
   ], [nextBooking, laterBooking]);
-  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider);
+  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider, deps.availability);
   const page = (query) => service.vehicleAvailabilityPage(parseAvailabilityQuery(query));
   const plates = (answer) => answer.vehicles.map((row) => row.plateNumber);
 
@@ -288,7 +297,7 @@ test('page and filter values are checked', () => {
 test('one truck\'s details read only that truck', async () => {
   const provider = fleetOf(3);
   const deps = dependencies(provider, [assignment({ vehicleId: truck(1), bookingUuid: nextBooking.id, serviceDate: nextBooking.date })], [nextBooking]);
-  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider);
+  const service = new FleetService(deps.prisma, directory(), deps.bookings, provider, deps.availability);
   const row = await service.vehicleAvailabilityDetails(truck(1));
   assert.equal(row.plateNumber, 'PLT-001');
   assert.equal(row.currentAssignment.bookingNumber, 'BN-NEXT');

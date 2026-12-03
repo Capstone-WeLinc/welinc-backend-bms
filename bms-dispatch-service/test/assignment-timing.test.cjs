@@ -217,7 +217,8 @@ test('only authoritative fleet vehicles appear, with no sample-only vehicles or 
     vehicles: async () => [{ id: 'real-id', plateNumber: 'NCF-7716', status: 'AVAILABLE', capacity: '0', requiredHelpers: 2 }],
     drivers: async () => [],
   };
-  const rows = await new FleetService(prisma, { lookup: async()=>new Map(), roster: async () => [] }, { list: async () => [], byIds: async () => [] }, provider).vehicleAvailability();
+  const availability = { forDate: async () => new Map(), assertAssignmentAvailability: async () => {} };
+  const rows = await new FleetService(prisma, { lookup: async()=>new Map(), roster: async () => [] }, { list: async () => [], byIds: async () => [] }, provider, availability).vehicleAvailability();
   assert.deepEqual(rows.map((row) => row.plateNumber), ['NCF-7716']);
   assert.equal(rows[0].id, 'real-id');
   assert.equal(rows[0].driver, null);
@@ -242,7 +243,14 @@ test('trucks and crew only show as busy on the date they are booked', async () =
       drivers: async () => [{ id: driverId, status: 'Available' }],
     };
     const helperPerson = { id: helperUser, name: 'Helper', email: 'helper@example.test', roles: ['HELPER'], temporaryRoles: [], isActive: true, deleted: false };
-    const service = new FleetService(prisma, { lookup: async()=>new Map(), roster: async () => [helperPerson] }, {}, provider);
+    const availability = {
+      forDate: async (type, ids, date) => new Map(ids.map((id) => [id, {
+        status: rows.some((row) => row.serviceDate === date && row.state === 'CONFIRMED'
+          && (type === 'DRIVER' ? row.driverId === id : row.helperIds.includes(id))) ? 'On Duty' : 'Available',
+      }])),
+      assertAssignmentAvailability: async () => {},
+    };
+    const service = new FleetService(prisma, { lookup: async()=>new Map(), roster: async () => [helperPerson] }, {}, provider, availability);
     return { vehicle: (await service.vehicles())[0].isAssigned, driver: (await service.drivers())[0].status, helper: (await service.helpers())[0].status };
   };
   assert.deepEqual(await run(today), { vehicle: true, driver: 'On Duty', helper: 'On Duty' });
