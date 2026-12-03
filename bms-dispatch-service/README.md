@@ -25,5 +25,6 @@ comes from the backend root environment. `npm test` checks existing fleet and
 assignment behavior; `npx jest --runInBand` checks auth and the VMMS consumer.
 The repeatable seed links every driver and helper in the suite manifest
 (`prisma/seeds/people.json`, 24 drivers and 42 helpers today) without replacing
-edited profiles, then assigns the demo bookings (spec bms/0030). See [backend setup](../README.md) and the
+edited profiles. It initializes varied weekly availability only where no schedule exists, preserving
+crew members' saved schedules, then assigns the demo bookings (spec bms/0030). See [backend setup](../README.md) and the
 [BMS checklist](../../docs/context/bms/integration-checklist.md).

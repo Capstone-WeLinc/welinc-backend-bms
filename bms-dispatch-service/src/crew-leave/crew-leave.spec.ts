@@ -95,6 +95,30 @@ describe('Crew leave', () => {
       expect((await s.onLeave(today)).has(HELPER)).toBe(true);
     });
 
+    it('replays an existing leave request after its dates have passed', async () => {
+      const s = setup();
+      const id = randomUUID();
+      const request = leave({ id });
+      const filed = await s.fileSelf(request, DRIVER_USER);
+      filed.startDate = plus(-2);
+      filed.endDate = plus(-1);
+
+      await expect(s.fileSelf({ ...request, startDate: filed.startDate, endDate: filed.endDate }, DRIVER_USER))
+        .resolves.toBe(filed);
+    });
+
+    it('replays an existing emergency with its original date', async () => {
+      const s = setup();
+      const id = randomUUID();
+      const filed = await s.fileSelf({ ...emergency('Hospital'), id, startDate: today, endDate: today }, HELPER_USER);
+      filed.startDate = plus(-1);
+      filed.endDate = plus(-1);
+
+      await expect(s.fileSelf({
+        ...emergency('Hospital'), id, startDate: filed.startDate, endDate: filed.endDate,
+      }, HELPER_USER)).resolves.toBe(filed);
+    });
+
     it('ignores any crew named in the body and always files for the signed-in person', async () => {
       const s = setup();
       const r = await s.fileSelf(leave({ crewType: 'HELPER', crewId: HELPER }), DRIVER_USER);
@@ -314,7 +338,22 @@ describe('Crew leave', () => {
       await s.fileSelf(emergency(), HELPER_USER);
       const conflict = queued().find((item: Row) => item.kind === 'crew.conflict');
       expect(conflict).toEqual(expect.objectContaining({ role: 'OPERATIONS', bookingUuid: booking, href: '/operations/scheduling' }));
-      expect(conflict.message).toContain('Mark Anthony is on emergency leave');
+      expect(conflict.message).toContain('Mark Anthony (Helper) has emergency leave in effect');
+    });
+
+    it('notifies Operations after approving planned leave that affects an assigned trip', async () => {
+      const s = setup();
+      const booking = randomUUID();
+      const serviceDate = plus(1);
+      db.dispatchAssignment.rows.push({ bookingUuid: booking, serviceDate, dispatchTime: '08:00', state: 'CONFIRMED', driverId: DRIVER, helperIds: [] });
+      const filed = await s.fileSelf(leave({ startDate: serviceDate, endDate: serviceDate }), DRIVER_USER);
+
+      expect(queued().some((item: Row) => item.kind === 'crew.conflict')).toBe(false);
+      await s.decide(filed.id, ADMIN, 'approve');
+
+      const conflict = queued().find((item: Row) => item.kind === 'crew.conflict');
+      expect(conflict).toEqual(expect.objectContaining({ role: 'OPERATIONS', bookingUuid: booking, href: '/operations/scheduling' }));
+      expect(conflict.message).toContain('Ramon Cruz (Driver) has an approved leave request');
     });
   });
 });
