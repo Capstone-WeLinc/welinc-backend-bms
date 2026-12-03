@@ -18,6 +18,9 @@ export const LATEST = 5;
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+/** Spec bms/0046: the Customer Service status chart covers this many months, the current one included. */
+export const STATUS_MONTHS = 12;
+
 export const manilaDate = (now = new Date()) => now.toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
 
 export function addDays(dateKey: string, days: number) {
@@ -37,30 +40,54 @@ export function trendRange(today: string) {
   return { from: monday < `${year}-01-01` ? monday : `${year}-01-01`, to: sunday > `${year}-12-31` ? sunday : `${year}-12-31` };
 }
 
+/** A Manila calendar week, Monday through Sunday, containing today. */
+export function weekRange(today: string) {
+  const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+  const monday = addDays(today, -((weekday + 6) % 7));
+  return { from: monday, to: addDays(monday, 6) };
+}
+
+/** The service dates of the Monthly report's default period: whole months, ending with today's. */
+export function statusRange(today: string) {
+  const year = Number(today.slice(0, 4)), month = Number(today.slice(5, 7)) - 1;
+  const first = new Date(Date.UTC(year, month - (STATUS_MONTHS - 1), 1)).toISOString().slice(0, 10);
+  return { from: first, to: new Date(Date.UTC(year, month + 1, 0)).toISOString().slice(0, 10) };
+}
+
 export async function bookingDashboard(prisma: PrismaService, now = new Date()) {
   const today = manilaDate(now);
   const range = trendRange(today);
+  const week = weekRange(today);
+  const period = statusRange(today);
   const startOfToday = new Date(`${today}T00:00:00+08:00`);
   const startOfTomorrow = new Date(`${addDays(today, 1)}T00:00:00+08:00`);
   const active = { status: { not: CANCELLED } };
-  const [byDate, todays, receivedToday, nextDays, latest, pastDueBeforeToday] = await Promise.all([
+  const [byDate, todays, receivedToday, nextDays, latest, pastDueBeforeToday, byStatus, byWeek] = await Promise.all([
     prisma.booking.groupBy({ by: ['date'], where: { ...active, date: { gte: range.from, lte: range.to } }, _count: { _all: true } }),
-    prisma.booking.findMany({ where: { ...active, date: today } }),
+    // Spec bms/0046: only what the CS cards need to know which of today's are past pickup unplotted
+    prisma.booking.findMany({ where: { ...active, date: today }, select: { date: true, status: true, preferredTime: true } }),
     // Every booking made today, cancelled or not, as the CS card counted it
     prisma.booking.count({ where: { createdAt: { gte: startOfToday, lt: startOfTomorrow } } }),
     prisma.booking.count({ where: { ...active, date: { gt: today, lte: addDays(today, UPCOMING_DAYS) } } }),
     prisma.booking.findMany({ where: active, orderBy: { createdAt: 'desc' }, take: LATEST }),
     // Still to plot and its date has gone by; today's are decided by pickup time on the page
     prisma.booking.count({ where: { status: { in: FOR_PLOTTING }, date: { lt: today } } }),
+    // Spec bms/0046: every status in the period, cancelled included, as the Monthly report counts them.
+    // "Before the next day" keeps a date saved with a time on the period's last day.
+    prisma.booking.groupBy({ by: ['status'], where: { date: { gte: period.from, lt: addDays(period.to, 1) } }, _count: { _all: true } }),
+    // Spec bms/0046: active bookings by service date across the current Manila week.
+    prisma.booking.groupBy({ by: ['date'], where: { ...active, date: { gte: week.from, lt: addDays(week.to, 1) } }, _count: { _all: true } }),
   ]);
   return {
     today,
     trend: { from: range.from, to: range.to, counts: Object.fromEntries(byDate.map((row) => [row.date, row._count._all])) },
-    todaysBookings: todays,
+    todaysSchedule: todays,
     receivedToday,
     nextDays,
     latest,
     pastDueBeforeToday,
+    statuses: { ...period, counts: byStatus.map((row) => ({ status: row.status, count: row._count._all })) },
+    week: { ...week, counts: byWeek.map((row) => ({ date: row.date, count: row._count._all })) },
   };
 }
 
