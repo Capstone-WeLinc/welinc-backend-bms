@@ -30,15 +30,16 @@ function setup(pending: unknown[] = []) {
 describe('Approvals history', () => {
   it('lists every decided request, newest decision first, with who decided', async () => {
     const result = await setup().list({ status: 'history' });
-    expect(result.items.map((i) => i.id)).toEqual(['ref', 'crew', 'col']);
-    expect(result.items.map((i) => (i as { decidedByName?: string }).decidedByName)).toEqual(['Evangeline Cortez', 'Oscar Santos', 'Bernardo Mendoza']);
+    expect(result.items.map((i) => i.id)).toEqual(['ref', 'crew']);
+    expect(result.items.map((i) => (i as { decidedByName?: string }).decidedByName)).toEqual(['Evangeline Cortez', 'Oscar Santos']);
   });
 
-  it('filters by decision, treating Verified and Refunded as Approved', async () => {
+  it('filters by decision without treating verified collections as approval history', async () => {
     const service = setup();
-    expect((await service.list({ status: 'history', decision: 'approved' })).items.map((i) => i.id)).toEqual(['col']);
+    expect((await service.list({ status: 'history', decision: 'approved' })).items.map((i) => i.id)).toEqual([]);
     expect((await service.list({ status: 'history', decision: 'rejected' })).items.map((i) => i.id)).toEqual(['ref']);
     expect((await service.list({ status: 'history', decision: 'withdrawn' })).items.map((i) => i.id)).toEqual(['crew']);
+    expect((await service.list({ status: 'history', type: 'collection' })).items).toEqual([]);
   });
 
   it('filters by type and by the date it was decided', async () => {
@@ -51,8 +52,8 @@ describe('Approvals history', () => {
 describe('Overdue card', () => {
   it('shows only requests waiting more than 24 hours', async () => {
     const pending = [
-      { id: 'old', type: 'collection', subtype: null, bookingNo: 'BK-3', client: 'C', summary: 'x', amount: 1, submittedAt: hoursAgo(30), submittedBy: 'cs-1', status: 'PENDING' },
-      { id: 'new', type: 'collection', subtype: null, bookingNo: 'BK-4', client: 'D', summary: 'y', amount: 1, submittedAt: hoursAgo(2), submittedBy: 'cs-1', status: 'PENDING' },
+      { id: 'old', type: 'refund', subtype: null, bookingNo: 'BK-3', client: 'C', summary: 'refund', amount: 1, submittedAt: hoursAgo(30), submittedBy: 'cs-1', status: 'Requested' },
+      { id: 'new', type: 'refund', subtype: null, bookingNo: 'BK-4', client: 'D', summary: 'refund', amount: 1, submittedAt: hoursAgo(2), submittedBy: 'cs-1', status: 'Requested' },
     ];
     const service = setup(pending);
     expect((await service.list({ overdue: 'true' })).items.map((i) => i.id)).toEqual(['old']);
