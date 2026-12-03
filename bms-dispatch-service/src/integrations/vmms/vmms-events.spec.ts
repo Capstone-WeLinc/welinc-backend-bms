@@ -33,10 +33,9 @@ const change = (over: Partial<FleetChangeDto> = {}): FleetChangeDto => ({
 const errorsOf = <T extends object>(type: new () => T, body: object) =>
   validateSync(plainToInstance(type, body), { whitelist: true, forbidNonWhitelisted: true }).map((e) => e.property);
 
-/** A Prisma stand-in: receipts in a map, the status upsert recorded. */
+/** A Prisma stand-in: receipts in a map. */
 function fakePrisma() {
   const receipts = new Map<string, { eventId: string; route: string; bodyHash: string }>();
-  const statusWrites: unknown[][] = [];
   const tx = {
     vmmsEventReceipt: {
       create: jest.fn(async ({ data }: { data: { eventId: string; route: string; bodyHash: string } }) => {
@@ -47,14 +46,9 @@ function fakePrisma() {
         return data;
       }),
     },
-    $executeRaw: jest.fn(async (_sql: TemplateStringsArray, ...values: unknown[]) => {
-      statusWrites.push(values);
-      return 1;
-    }),
   };
   const prisma = {
     receipts,
-    statusWrites,
     tx,
     vmmsEventReceipt: { findUnique: jest.fn(async ({ where }: { where: { eventId: string } }) => receipts.get(where.eventId) ?? null) },
     $transaction: jest.fn(async (work: (t: typeof tx) => Promise<unknown>) => work(tx)),
@@ -65,8 +59,12 @@ function fakePrisma() {
 function setup() {
   const prisma = fakePrisma();
   const fleet = { forgetCached: jest.fn() };
-  const service = new VmmsEventsService(prisma as never, fleet as never);
-  return { prisma, fleet, service };
+  const flowA = {
+    applyAvailability: jest.fn(async () => undefined),
+    applyFleetChange: jest.fn(async () => undefined),
+  };
+  const service = new VmmsEventsService(prisma as never, fleet as never, flowA as never);
+  return { prisma, fleet, flowA, service };
 }
 
 describe('VMMS message bodies', () => {
@@ -107,22 +105,20 @@ describe('VMMS message bodies', () => {
 describe('VmmsEventsService', () => {
   describe('route A2, truck status', () => {
     it('stores the status, keeps the receipt and drops the cached fleet lists', async () => {
-      const { prisma, fleet, service } = setup();
+      const { prisma, fleet, flowA, service } = setup();
       const dto = availability();
       await expect(service.vehicleAvailability(dto)).resolves.toEqual({ eventId: dto.eventId, duplicate: false });
       expect(prisma.receipts.get(dto.eventId)).toMatchObject({ route: 'vehicle-availability' });
-      expect(prisma.statusWrites).toEqual([
-        [dto.vmmsVehicleId, dto.vehiclePlate, dto.status, dto.eventVersion, new Date(dto.occurredAt)],
-      ]);
+      expect(flowA.applyAvailability).toHaveBeenCalledWith(prisma.tx, dto);
       expect(fleet.forgetCached).toHaveBeenCalledTimes(1);
     });
 
     it('answers the same message again as a duplicate and changes nothing', async () => {
-      const { prisma, fleet, service } = setup();
+      const { fleet, flowA, service } = setup();
       const dto = availability();
       await service.vehicleAvailability(dto);
       await expect(service.vehicleAvailability({ ...dto })).resolves.toEqual({ eventId: dto.eventId, duplicate: true });
-      expect(prisma.statusWrites).toHaveLength(1);
+      expect(flowA.applyAvailability).toHaveBeenCalledTimes(1);
       expect(fleet.forgetCached).toHaveBeenCalledTimes(1);
     });
 
@@ -144,30 +140,24 @@ describe('VmmsEventsService', () => {
       await expect(service.vehicleAvailability(dto)).resolves.toEqual({ eventId: dto.eventId, duplicate: true });
     });
 
-    it('leaves the version rule to one SQL statement: only a higher version replaces the row', async () => {
-      const { prisma, service } = setup();
-      await service.vehicleAvailability(availability());
-      const sql = (prisma.tx.$executeRaw.mock.calls[0][0] as unknown as string[]).join('?');
-      expect(sql).toContain('ON CONFLICT ("vehicle_id") DO UPDATE');
-      expect(sql).toContain('WHERE "vmms_vehicle_statuses"."event_version" < EXCLUDED."event_version"');
-    });
   });
 
   describe('route A3, fleet change', () => {
     it('keeps the receipt and drops the cached fleet lists, so the next read goes to VMMS', async () => {
-      const { prisma, fleet, service } = setup();
+      const { prisma, fleet, flowA, service } = setup();
       const dto = change();
       await expect(service.fleetChange(dto)).resolves.toEqual({ eventId: dto.eventId, duplicate: false });
       expect(prisma.receipts.get(dto.eventId)).toMatchObject({ route: 'fleet-changes' });
-      expect(prisma.statusWrites).toEqual([]);
+      expect(flowA.applyFleetChange).toHaveBeenCalledWith(prisma.tx, dto);
       expect(fleet.forgetCached).toHaveBeenCalledTimes(1);
     });
 
     it('answers the same message again as a duplicate', async () => {
-      const { fleet, service } = setup();
+      const { fleet, flowA, service } = setup();
       const dto = change();
       await service.fleetChange(dto);
       await expect(service.fleetChange(dto)).resolves.toEqual({ eventId: dto.eventId, duplicate: true });
+      expect(flowA.applyFleetChange).toHaveBeenCalledTimes(1);
       expect(fleet.forgetCached).toHaveBeenCalledTimes(1);
     });
 

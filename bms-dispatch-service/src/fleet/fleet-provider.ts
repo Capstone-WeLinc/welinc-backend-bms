@@ -8,6 +8,13 @@ export type VehicleRecord = {
   lastMaintenance?: unknown; nextMaintenance?: unknown; driverId?: string | null; garage?: string | null;
   statusReason?: string | null; statusSince?: unknown; expectedBackAt?: unknown; statusRemarks?: string | null;
 };
+export type FleetVehicleSnapshot = {
+  id: string;
+  plateNumber: string;
+  status: 'AVAILABLE' | 'UNDER_REPAIR' | 'UNDER_MAINTENANCE';
+  availabilityVersion: number;
+  updatedAt: string;
+};
 /** A driver: `userId`, `fullName`, `email` and `contact` come from Auth, the rest from BMS (spec bms/0012). */
 export type DriverRecord = {
   id: string; userId: string; fullName: string; email: string; contact: string; status: string;
@@ -29,6 +36,8 @@ export type FleetSource = { offline: boolean; updatedAt: string | null };
 export interface FleetProvider {
   garages(): Promise<GarageRecord[]>;
   vehicles(): Promise<VehicleRecord[]>;
+  /** Full, uncached A1 snapshot for availability reconciliation. */
+  freshFleetSnapshot(): Promise<FleetVehicleSnapshot[]>;
   drivers(): Promise<DriverRecord[]>;
   assignmentResources(vehicleId: string, driverId: string): Promise<AssignmentResources>;
   /** Saves only the BMS details; a driver is never created or removed here (spec bms/0012). */

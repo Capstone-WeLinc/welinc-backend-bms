@@ -658,6 +658,26 @@ export class DispatchService {
 
   jobOrders() { return this.prisma.dispatchJobOrder.findMany({ orderBy: { createdAt: 'desc' } }); }
 
+  async vmmsImpacts(bookingUuids: string[]) {
+    const ids = [...new Set(bookingUuids)];
+    if (ids.length > 500 || ids.some((id) => !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))) {
+      throw new BadRequestException('bookingUuids must be up to 500 booking UUIDs');
+    }
+    if (!ids.length) return [];
+    return this.prisma.vmmsWorkImpact.findMany({
+      where: { bookingUuid: { in: ids } },
+      select: {
+        bookingUuid: true,
+        vehicleId: true,
+        plateNumber: true,
+        cause: true,
+        serviceDate: true,
+        windowEnd: true,
+        reason: true,
+      },
+    });
+  }
+
   private async formatJobOrder(item: Awaited<ReturnType<DispatchService['jobOrder']>>) {
     return this.withBooking(item, await this.bookings.get(item.bookingUuid));
   }

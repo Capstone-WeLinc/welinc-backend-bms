@@ -260,3 +260,41 @@ model VmmsVehicleStatus {
 
   @@map("vmms_vehicle_statuses")
 }
+
+model VmmsVehicleLifecycle {
+  vehicleId  String   @id @map("vehicle_id") @db.Uuid
+  changeType String   @map("change_type") @db.VarChar(60)
+  occurredAt DateTime @map("occurred_at") @db.Timestamptz(6)
+  updatedAt  DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@map("vmms_vehicle_lifecycles")
+}
+
+model VmmsWorkImpact {
+  id            String   @id @default(uuid()) @db.Uuid
+  bookingUuid   String   @unique @map("booking_uuid") @db.Uuid
+  vehicleId     String   @map("vehicle_id") @db.Uuid
+  plateNumber   String?  @map("plate_number") @db.VarChar(40)
+  cause         String   @db.VarChar(60)
+  serviceDate   String   @map("service_date") @db.VarChar(10)
+  windowEnd     String?  @map("window_end") @db.VarChar(10)
+  reason        String   @db.Text
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([vehicleId])
+  @@index([serviceDate])
+  @@map("vmms_work_impacts")
+}
+
+model VmmsReconciliationState {
+  id                     String    @id @default("fleet") @db.VarChar(40)
+  lastAttemptAt          DateTime? @map("last_attempt_at") @db.Timestamptz(6)
+  lastRunAt              DateTime? @map("last_run_at") @db.Timestamptz(6)
+  lastDailyRunDate       String?   @map("last_daily_run_date") @db.VarChar(10)
+  correctedVehicleCount  Int       @default(0) @map("corrected_vehicle_count")
+  lastError              String?   @map("last_error") @db.VarChar(1000)
+  updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("vmms_reconciliation_states")
+}
