@@ -40,6 +40,15 @@ function optionalText(value: unknown, name: string, max: number): string | null 
   return value.trim() || null;
 }
 
+function bookingMethod(value?: string | null) {
+  const text = String(value ?? '').toLowerCase();
+  if (text.includes('gcash')) return 'GCash';
+  if (text.includes('xendit')) return 'Xendit';
+  if (/\bbdo\b|bank/.test(text)) return 'BDO';
+  if (/\bcod\b|cash/.test(text)) return 'Cash';
+  return null;
+}
+
 /** Spec bms/0038: GET /post-service/page. */
 export interface PostServicePageQuery {
   rules: 'admin' | 'cs';
@@ -302,7 +311,8 @@ export class WorkService {
    * Spec bms/0039: Customer Service verifies a submitted record and finalizes it. The record must
    * be complete (work confirmed, arrival time, issue details when an issue is reported) and unchanged
    * since CS read it (`version`). It then shows Completed, or keeps Issue Reported, and nobody can
-   * change it again. The finalizer owns the booking's Daily Sales draft.
+   * change it again. Finalization records the driver's reported payment directly and creates the
+   * booking's Daily Sales transaction; neither requires a later Admin payment approval.
    */
   async finalize(id: string, body: Record<string, unknown>, actor: string) {
     const booking = await this.bookings.resolve(id);
@@ -322,12 +332,54 @@ export class WorkService {
       existing.issueReported && !existing.issueDetails?.trim() && 'issue details',
     ].filter(Boolean);
     if (missing.length) throw new BadRequestException(`Enter the ${missing.join(' and ')} before finalizing`);
-    const { count } = await this.prisma.workOutcome.updateMany({
-      where: { bookingUuid: booking.id, updatedAt: existing.updatedAt, finalized: false },
-      data: {
-        finalized: true, finalizedBy: actor, finalizedAt: new Date(), lastEditedBy: actor,
-        postServiceStatus: postServiceStatusOf({ issueReported: existing.issueReported, finalized: true }),
-      },
+    if (booking.amount == null) throw new ConflictException('Booking amount is unavailable; cannot record the finalized sale');
+    const paymentMethod = existing.reportedPaymentMethod ?? bookingMethod(booking.requestedPaymentMethod);
+    if (!paymentMethod) throw new BadRequestException('A payment method is required before finalizing this record');
+    const addOnMethod = existing.reportedAddOnPayment && existing.reportedAddOnPayment !== 'Unpaid'
+      ? existing.reportedAddOnPayment : null;
+    const finalizedAt = new Date();
+    const dateParts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(finalizedAt);
+    const datePart = (type: string) => dateParts.find((part) => part.type === type)?.value ?? '';
+    const reportDate = `${datePart('year')}-${datePart('month')}-${datePart('day')}`;
+    const fleet = await this.dispatch.snapshot(booking.id);
+    const bookingCents = Math.round(Number(booking.amount) * 100);
+    const downpaymentCents = Math.round(Number(booking.downpayment ?? 0) * 100);
+    const bookingBalanceCents = Math.max(0, bookingCents - downpaymentCents);
+    const addOnCents = Math.round(Number(existing.addOnTotal) * 100);
+    const { count } = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`date:${reportDate}`}, 0))`;
+      const changed = await tx.workOutcome.updateMany({
+        where: { bookingUuid: booking.id, updatedAt: existing.updatedAt, finalized: false },
+        data: {
+          finalized: true, finalizedBy: actor, finalizedAt, lastEditedBy: actor,
+          postServiceStatus: postServiceStatusOf({ issueReported: existing.issueReported, finalized: true }),
+        },
+      });
+      if (changed.count !== 1) return changed;
+      await tx.dailySalesTransaction.create({ data: {
+        bookingUuid: booking.id, bookingId: booking.bookingId, bookingNo: booking.bookingNo,
+        clientName: booking.client, reportDate, finalizedAt, finalizedBy: actor,
+        bookingAmount: String(booking.amount), addOnAmount: existing.addOnTotal,
+        totalAmount: (bookingCents + addOnCents) / 100,
+        bookingMethod: paymentMethod, addOnMethod, ...fleet, issueReported: existing.issueReported,
+      } });
+      const paymentRows = [
+        { component: 'booking', value: bookingBalanceCents, method: paymentMethod },
+        { component: 'addons', value: addOnMethod ? addOnCents : 0, method: addOnMethod },
+      ].filter((item): item is { component: string; value: number; method: string } => !!item.method && item.value > 0);
+      for (const item of paymentRows) {
+        const collection = await tx.collection.create({ data: {
+          idempotencyKey: randomUUID(), sourceKey: `${booking.id}:post-service:${item.component}`,
+          bookingUuid: booking.id, bookingIdAlias: booking.bookingId, bookingNo: booking.bookingNo,
+          clientName: booking.client, ...fleet, amount: (item.value / 100).toFixed(2), method: item.method,
+          reference: `POST-SERVICE:${booking.bookingNo}:${item.component.toUpperCase()}`.slice(0, 100),
+          collectedAt: finalizedAt, businessDate: reportDate, status: 'VERIFIED', recordedBy: actor,
+          verifiedBy: actor, verifiedAt: finalizedAt, submittedAt: finalizedAt,
+        } });
+        await tx.approvalAuditEvent.create({ data: { itemType: 'collection', itemId: collection.id, actorId: actor, action: 'submitted' } });
+        await tx.approvalAuditEvent.create({ data: { itemType: 'collection', itemId: collection.id, actorId: actor, action: 'verified' } });
+      }
+      return changed;
     });
     if (!count) {
       const now = await this.prisma.workOutcome.findUnique({ where: { bookingUuid: booking.id }, select: { finalized: true } });

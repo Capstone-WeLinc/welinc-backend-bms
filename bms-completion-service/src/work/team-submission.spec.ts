@@ -54,8 +54,11 @@ function setup() {
   };
   const prisma: any = {
     workOutcome,
-    collection: { findMany: async () => [] },
+    collection: { findMany: async () => [], create: async ({ data }: any) => ({ id: randomUUID(), ...data }) },
     refund: { findMany: async () => [] },
+    dailySalesTransaction: { create: async () => ({ id: randomUUID() }) },
+    approvalAuditEvent: { create: async () => ({}) },
+    $executeRaw: async () => 1,
     notificationOutbox: { createMany: async () => ({ count: 1 }) },
   };
   prisma.$transaction = async (fn: (tx: any) => any) => fn(prisma);
@@ -72,6 +75,7 @@ function setup() {
   const dispatch: any = {
     postServiceReadyBookingUuids: async () => [BOOKING, NOT_MINE],
     driverBookingUuids: async (userId: string) => (userId === DRIVER ? [BOOKING] : []),
+    snapshot: async () => ({ garage: '', deliveryType: 'Inhouse', plateNumber: '', assignedTeam: '' }),
   };
   return new WorkService(prisma, bookings, dispatch);
 }

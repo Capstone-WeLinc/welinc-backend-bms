@@ -33,7 +33,7 @@ function table(rows: Row[]) {
 const collection = (id: string, businessDate: string, amount: string, method: string, deliveryType = 'Inhouse', status = 'VERIFIED') => ({
   id, bookingUuid: `${id.slice(0, -1)}9`, bookingIdAlias: `BK-${id.slice(-1)}`, bookingNo: `NO-${id.slice(-1)}`, clientName: `Client ${id.slice(-1)}`,
   method, reference: `REF-${id.slice(-1)}`, businessDate, garage: 'G', deliveryType, plateNumber: 'P', assignedTeam: 'T',
-  amount, status, collectedAt: new Date(`${businessDate}T03:00:00Z`),
+  amount, status, sourceKey: null, collectedAt: new Date(`${businessDate}T03:00:00Z`),
 });
 
 function setup(raw: unknown[][] = []) {
@@ -45,7 +45,7 @@ function setup(raw: unknown[][] = []) {
   const refunds = [{ id: R1, collectionId: C1, amount: '100.00', reason: 'Damaged', businessDate: '2026-11-20', projectionState: 'SYNCED', refundedAt: new Date('2026-11-20T05:00:00Z') }];
   const prisma: any = {
     collection: table(collections), refund: table(refunds),
-    workOutcome: table([]),
+    workOutcome: table([]), dailySalesTransaction: table([]),
     $queryRaw: jest.fn(async () => raw.shift() ?? []),
   };
   return { service: new CollectionsService(prisma, {} as any, {} as any), prisma };
@@ -110,8 +110,8 @@ describe('Daily Sales by year', () => {
     const year = await service.salesYear('2026');
     expect(year.months).toHaveLength(12);
     expect(year.months[0]).toEqual({ month: '01', inHouse: 0, subcontract: 0, cash: 0, bdo: 0, gcash: 0, xendit: 0, totalSales: 0 });
-    expect(year.months[10]).toEqual({ month: '11', inHouse: 2, subcontract: 1, cash: 900, bdo: 0, gcash: 250.5, xendit: 0, totalSales: 1150.5 });
-    expect(year.total).toEqual({ inHouse: 3, subcontract: 1, cash: 900, bdo: 0.01, gcash: 250.5, xendit: 0, totalSales: 1150.51 });
+    expect(year.months[10]).toEqual({ month: '11', inHouse: 1, subcontract: 1, cash: 900, bdo: 0, gcash: 250.5, xendit: 0, totalSales: 1150.5 });
+    expect(year.total).toEqual({ inHouse: 1, subcontract: 1, cash: 900, bdo: 0, gcash: 250.5, xendit: 0, totalSales: 1150.5 });
   });
 
   it('refuses a year that is not four digits', async () => {

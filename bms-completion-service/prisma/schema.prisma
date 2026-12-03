@@ -53,6 +53,7 @@ model WorkOutcome {
 model Collection {
   id               String   @id @default(uuid()) @db.Uuid
   idempotencyKey   String   @unique @map("idempotency_key") @db.Uuid
+  sourceKey        String?  @unique @map("source_key") @db.VarChar(100)
   bookingUuid      String   @map("booking_uuid") @db.Uuid
   bookingIdAlias   String   @map("booking_id_alias") @db.VarChar(50)
   bookingNo        String   @map("booking_no") @db.VarChar(50)
@@ -159,10 +160,50 @@ model Refund {
 
 model DailySubmission {
   date        String   @id @db.VarChar(10)
+  version     Int      @default(1)
   submittedAt DateTime @map("submitted_at") @db.Timestamptz(6)
   submittedBy String   @map("submitted_by") @db.Uuid
 
   @@map("daily_submissions")
+}
+
+model DailySalesTransaction {
+  id           String   @id @default(uuid()) @db.Uuid
+  bookingUuid  String   @unique @map("booking_uuid") @db.Uuid
+  bookingId    String   @map("booking_id") @db.VarChar(50)
+  bookingNo    String   @map("booking_no") @db.VarChar(50)
+  clientName   String   @map("client_name") @db.VarChar(200)
+  reportDate   String   @map("report_date") @db.VarChar(10)
+  finalizedAt  DateTime @map("finalized_at") @db.Timestamptz(6)
+  finalizedBy  String   @map("finalized_by") @db.Uuid
+  bookingAmount Decimal @map("booking_amount") @db.Decimal(12, 2)
+  addOnAmount  Decimal  @map("add_on_amount") @db.Decimal(12, 2)
+  totalAmount  Decimal  @map("total_amount") @db.Decimal(12, 2)
+  bookingMethod String  @map("booking_method") @db.VarChar(20)
+  addOnMethod  String?  @map("add_on_method") @db.VarChar(20)
+  garage       String   @default("Unassigned") @db.VarChar(120)
+  deliveryType String   @default("Inhouse") @map("delivery_type") @db.VarChar(20)
+  plateNumber  String   @default("N/A") @map("plate_number") @db.VarChar(20)
+  assignedTeam String   @default("Unassigned") @map("assigned_team") @db.VarChar(100)
+  issueReported Boolean @default(false) @map("issue_reported")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([reportDate])
+  @@map("daily_sales_transactions")
+}
+
+model DailySalesReport {
+  id          String   @id @default(uuid()) @db.Uuid
+  date        String   @db.VarChar(10)
+  version     Int
+  submittedAt DateTime @map("submitted_at") @db.Timestamptz(6)
+  submittedBy String   @map("submitted_by") @db.Uuid
+  summary     Json
+  items       Json
+
+  @@unique([date, version])
+  @@index([date, submittedAt])
+  @@map("daily_sales_reports")
 }
 
 model AuditEvent {
