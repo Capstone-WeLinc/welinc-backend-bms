@@ -12,15 +12,6 @@ const actor = (request: ActorRequest) => request.bmsIdentity!.sub!;
 export class CollectionsController {
   constructor(private readonly collections: CollectionsService) {}
 
-  @Post('collections') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
-  create(@Body() body: Record<string, unknown>, @Req() request: ActorRequest) { return this.collections.create(body, actor(request)); }
-
-  @Get('collections/eligible-bookings') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
-  eligibleBookings() { return this.collections.eligibleBookings(); }
-
-  @Get('collections/pending') @BmsRoles('ADMIN')
-  pending() { return this.collections.pending(); }
-
   @Get('collections') @BmsRoles('ADMIN')
   all() { return this.collections.all(); }
 
@@ -29,12 +20,6 @@ export class CollectionsController {
 
   @Post('collections/refunds/:id/retry') @BmsRoles('ADMIN')
   retryRefund(@Param('id') id: string) { return this.collections.retryRefund(id); }
-
-  @Post('collections/:id/verify') @BmsRoles('ADMIN')
-  verify(@Param('id') id: string, @Req() request: ActorRequest) { return this.collections.verify(id, actor(request)); }
-
-  @Post('collections/:id/reject') @BmsRoles('ADMIN')
-  reject(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: ActorRequest) { return this.collections.reject(id, actor(request), String(body.reason ?? '')); }
 
   @Post('collections/:id/refunds') @BmsRoles('ADMIN')
   refund(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: ActorRequest) {
@@ -53,15 +38,15 @@ export class CollectionsController {
 
   /** Spec bms/0043: the sales dated from..to, for the Admin Sales Report's Daily, Weekly and Monthly views and the CS dashboard. */
   @Get('daily-sales/range') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
-  range(@Query('from') from?: string, @Query('to') to?: string, @Query('completedOnly') completedOnly?: string) {
-    return this.collections.salesRange(from, to, completedOnly === 'true');
+  range(@Query('from') from?: string, @Query('to') to?: string, @Query('completedOnly') completedOnly?: string, @Query('submittedOnly') submittedOnly?: string) {
+    return this.collections.salesRange(from, to, completedOnly === 'true', submittedOnly === 'true');
   }
 
   /** Spec bms/0043: one page of the sales list, for CS Daily Sales. */
   @Get('daily-sales/page') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
-  page(@Query('offset') offset?: string, @Query('limit') limit?: string, @Query('completedOnly') completedOnly?: string) {
+  page(@Query('offset') offset?: string, @Query('limit') limit?: string, @Query('completedOnly') completedOnly?: string, @Query('date') date?: string) {
     const query = salesPageQuery({ offset, limit });
-    return this.collections.salesPage(query.offset, query.limit, completedOnly === 'true');
+    return this.collections.salesPage(query.offset, query.limit, completedOnly === 'true', date);
   }
 
   /** Spec bms/0043: each month's sales totals for one year, for the Admin Sales Report's Yearly view. */
@@ -83,18 +68,6 @@ export class CollectionsController {
   @Get('daily-sales/reports/:date') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
   submittedReport(@Param('date') date: string, @Query('version') version?: string) {
     return this.collections.submittedReport(date, version);
-  }
-
-  @Get('daily-sales/drafts') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
-  drafts(@Req() request: ActorRequest) {
-    const roles = (request as ActorRequest & { bmsIdentity?: { roles?: Array<{ role: string; system: string }> } }).bmsIdentity?.roles ?? [];
-    const admin = roles.some((item) => item.system === 'BMS' && item.role === 'ADMIN');
-    return this.collections.worklist(actor(request), admin);
-  }
-
-  @Post('daily-sales/submit-collections') @BmsRoles('CUSTOMER_SUPPORT')
-  submitDrafts(@Body() body: Record<string, unknown>, @Req() request: ActorRequest) {
-    return this.collections.submitDrafts(body ?? {}, actor(request));
   }
 
   @Post('daily-sales/submit') @BmsRoles('CUSTOMER_SUPPORT')

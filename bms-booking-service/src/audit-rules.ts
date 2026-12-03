@@ -4,7 +4,6 @@ const ID = '([^/]+)';
 const DECISIONS: Record<string, string> = { approve: 'Approved', reject: 'Rejected', withdraw: 'Withdrew', resubmit: 'Resubmitted' };
 
 function approvalItem(type: string, ctx: AuditContext) {
-  if (type === 'collection') return 'collection';
   if (type === 'refund') return 'refund request';
   if (type === 'crew') {
     const kind = asText(ctx.result.kind) === 'EMERGENCY' ? 'crew emergency' : 'crew leave request';

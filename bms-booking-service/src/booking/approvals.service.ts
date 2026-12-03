@@ -9,8 +9,8 @@ import { CustomerNotificationService } from './customer-notification.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { cancelledNotices, changeDecidedNotices, changeSubmittedNotices, rescheduledNotices } from '../notifications/booking-notices';
 
-type ApprovalType = 'booking' | 'collection' | 'refund' | 'crew';
-const APPROVAL_TYPES: string[] = ['booking', 'collection', 'refund', 'crew'];
+type ApprovalType = 'booking' | 'refund' | 'crew';
+const APPROVAL_TYPES: string[] = ['booking', 'refund', 'crew'];
 type ChangeType = 'reschedule' | 'cancel';
 type QueueItem = {
   id: string; type: ApprovalType; subtype: string | null; bookingId?: string;
@@ -252,7 +252,7 @@ export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
       this.bookingQueueRows(), this.completion('/internal/completion/approvals'), this.crewItems('pending'),
     ]);
     const externalItems = jsonObject(completion).items;
-    const combined = [...bookings, ...(Array.isArray(externalItems) ? externalItems as QueueItem[] : []), ...crew];
+    const combined = [...bookings, ...(Array.isArray(externalItems) ? externalItems as QueueItem[] : []).filter((item) => (item.type as string) !== 'collection'), ...crew];
     // Most recent request first, so new requests are at the top of the Approvals table.
     return combined.sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime());
   }
@@ -278,7 +278,7 @@ export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
       }];
     });
     const externalItems = jsonObject(completion).items;
-    const combined = [...bookings, ...(Array.isArray(externalItems) ? externalItems as QueueItem[] : []), ...crew];
+    const combined = [...bookings, ...(Array.isArray(externalItems) ? externalItems as QueueItem[] : []).filter((item) => (item.type as string) !== 'collection'), ...crew];
     return combined.sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime());
   }
 
@@ -304,7 +304,7 @@ export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
       };
     });
     const externalItems = jsonObject(completion).items;
-    const combined = [...bookings, ...(Array.isArray(externalItems) ? externalItems as QueueItem[] : []), ...crew];
+    const combined = [...bookings, ...(Array.isArray(externalItems) ? externalItems as QueueItem[] : []).filter((item) => (item.type as string) !== 'collection'), ...crew];
     return combined.sort((a, b) => new Date(b.decidedAt ?? b.submittedAt).getTime() - new Date(a.decidedAt ?? a.submittedAt).getTime());
   }
 
@@ -314,7 +314,7 @@ export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
     const type = String(query.type ?? 'all');
     const subtype = String(query.subtype ?? '');
     const search = String(query.search ?? '').trim().toLowerCase();
-    // History: Verified (collections) and Refunded (refunds) are approvals too.
+    // Verified collections are recorded payments, not approval submissions.
     const decision = String(query.decision ?? '').toLowerCase();
     const decisionOf = (status: string) => ['approved', 'verified', 'refunded'].includes(status.toLowerCase()) ? 'approved' : status.toLowerCase();
     const from = isCalendarDate(query.from) ? query.from : '';
@@ -344,13 +344,11 @@ export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
     return {
       total: items.length,
       booking: items.filter((item) => item.type === 'booking').length,
-      collection: items.filter((item) => item.type === 'collection').length,
       refund: items.filter((item) => item.type === 'refund').length,
       crew: items.filter((item) => item.type === 'crew').length,
       emergency: items.filter((item) => item.type === 'crew' && item.subtype === 'emergency').length,
       overdue,
       oldestAt: items.at(-1)?.submittedAt ?? null,
-      collectionAmount: items.filter((item) => item.type === 'collection').reduce((sum, item) => sum + (item.amount ?? 0), 0),
       refundAmount: items.filter((item) => item.type === 'refund').reduce((sum, item) => sum + (item.amount ?? 0), 0),
     };
   }
@@ -477,7 +475,7 @@ export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
       requestedDate: item.type === 'reschedule' && isCalendarDate(jsonObject(item.payloadAfter).date) ? jsonObject(item.payloadAfter).date as string : null,
     }));
     const external = jsonObject(completion).items;
-    const merged = [...bookingItems, ...(Array.isArray(external) ? external as QueueItem[] : [])];
+    const merged = [...bookingItems, ...(Array.isArray(external) ? external as QueueItem[] : []).filter((item) => (item.type as string) !== 'collection')];
     const named = await this.withSubmitterNames(merged);
     return named
       .sort((a, b) => new Date(String(b.submittedAt)).getTime() - new Date(String(a.submittedAt)).getTime());

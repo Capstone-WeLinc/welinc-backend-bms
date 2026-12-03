@@ -3,10 +3,7 @@ import { asText, bookingRef, withRef, type AuditRule } from './audit-actions';
 const ID = '([^/]+)';
 
 export const AUDIT_RULES: AuditRule[] = [
-  { method: 'POST', pattern: /^\/collections$/, label: (ctx) => withRef('Recorded collection', bookingRef(ctx)) },
   { method: 'POST', pattern: new RegExp(`^/collections/refunds/${ID}/retry$`), label: (ctx) => withRef('Retried refund', bookingRef(ctx)) },
-  { method: 'POST', pattern: new RegExp(`^/collections/${ID}/verify$`), label: (ctx) => withRef('Verified collection', bookingRef(ctx)) },
-  { method: 'POST', pattern: new RegExp(`^/collections/${ID}/reject$`), label: (ctx) => withRef('Rejected collection', bookingRef(ctx)) },
   { method: 'POST', pattern: new RegExp(`^/collections/${ID}/refunds$`), label: (ctx) => withRef('Refunded collection', bookingRef(ctx)) },
   { method: 'POST', pattern: new RegExp(`^/collections/${ID}/refund-requests$`), label: (ctx) => withRef('Requested refund', bookingRef(ctx)) },
   {

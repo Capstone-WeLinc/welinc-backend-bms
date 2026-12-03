@@ -15,6 +15,10 @@ const cents = (value: Prisma.Decimal | string | number) => Math.round(Number(val
 const toCents = (value: string | number | null | undefined) => Math.round(Number(String(value ?? '').replace(/[^0-9.-]/g, '')) * 100) || 0;
 /** The client's downpayment recorded on the booking counts as already paid against its balance. */
 const downpaymentCents = (booking: { downpayment?: string | number | null }) => booking.downpayment == null ? 0 : cents(booking.downpayment);
+type SubmittedSalesRow = {
+  date: string; type: string; amount?: string; totalDailySales: string;
+  cashPayment: string; bdoPayment: string; gcashPayment: string; xenditPayment: string;
+};
 
 function manilaDate(value: Date) {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(value);
@@ -296,97 +300,47 @@ export class CollectionsService {
 
   /** Everything Admin decided (or the submitter withdrew), with who and when, for the Approvals History tab. */
   private async approvalHistory() {
-    const [collections, refunds] = await Promise.all([
-      this.prisma.collection.findMany({ where: { status: { in: ['VERIFIED', 'REJECTED', 'WITHDRAWN'] } }, orderBy: { submittedAt: 'desc' }, take: 500 }),
-      this.prisma.refundRequest.findMany({ where: { status: { in: ['Approved', 'Refunded', 'Rejected', 'Withdrawn'] } }, orderBy: { decidedAt: 'desc' }, take: 500 }),
-    ]);
-    // A withdrawn collection keeps no "withdrawn by/at", so read it from its history.
-    const withdrawnIds = collections.filter((item) => item.status === 'WITHDRAWN').map((item) => item.id);
-    const withdrawals = withdrawnIds.length
-      ? await this.prisma.approvalAuditEvent.findMany({ where: { itemType: 'collection', action: 'withdrawn', itemId: { in: withdrawnIds } } })
-      : [];
-    const withdrawnBy = new Map(withdrawals.map((event) => [event.itemId, event]));
-    return { items: [
-      ...collections.map((item) => {
-        const withdrawn = withdrawnBy.get(item.id);
-        const decidedBy = item.status === 'VERIFIED' ? item.verifiedBy : item.status === 'REJECTED' ? item.rejectedBy : withdrawn?.actorId ?? item.recordedBy;
-        const decidedAt = item.status === 'VERIFIED' ? item.verifiedAt : item.status === 'REJECTED' ? item.rejectedAt : withdrawn?.createdAt;
-        return {
-          id: item.id, type: 'collection', subtype: null, bookingNo: item.bookingNo, client: item.clientName,
-          summary: `${item.method} collection`, amount: Number(item.amount), submittedAt: item.submittedAt.toISOString(),
-          submittedBy: item.recordedBy, status: item.status === 'VERIFIED' ? 'Verified' : item.status === 'REJECTED' ? 'Rejected' : 'Withdrawn',
-          decisionReason: item.decisionReason, decidedBy: decidedBy ?? null, decidedAt: (decidedAt ?? item.submittedAt).toISOString(),
-        };
-      }),
-      ...refunds.map((item) => ({
+    const refunds = await this.prisma.refundRequest.findMany({ where: { status: { in: ['Approved', 'Refunded', 'Rejected', 'Withdrawn'] } }, orderBy: { decidedAt: 'desc' }, take: 500 });
+    return { items: refunds.map((item) => ({
         id: item.id, type: 'refund', subtype: null, bookingNo: item.bookingNo, client: item.clientName,
         summary: `Refund: ${item.reason}`, amount: Number(item.amount), submittedAt: item.requestedAt.toISOString(),
         submittedBy: item.requestedBy, status: item.status, decisionReason: item.decisionReason,
         decidedBy: item.decidedBy, decidedAt: (item.decidedAt ?? item.requestedAt).toISOString(),
-      })),
-    ] };
+      })) };
   }
 
   async approvalItems(status?: string) {
     if (status?.toLowerCase() === 'history') return this.approvalHistory();
     const approvedOnly = status?.toLowerCase() === 'approved';
-    const [collections, refunds] = await Promise.all([
-      this.prisma.collection.findMany({
-        where: { status: approvedOnly ? 'VERIFIED' : { in: ['PENDING', 'VERIFYING'] } },
-        orderBy: approvedOnly ? { verifiedAt: 'desc' } : { createdAt: 'asc' },
-      }),
-      this.prisma.refundRequest.findMany({
-        where: { status: approvedOnly ? { in: ['Approved', 'Refunded'] } : 'Requested' },
-        orderBy: approvedOnly ? { decidedAt: 'desc' } : { requestedAt: 'asc' },
-      }),
-    ]);
+    const refunds = await this.prisma.refundRequest.findMany({
+      where: { status: approvedOnly ? { in: ['Approved', 'Refunded'] } : 'Requested' },
+      orderBy: approvedOnly ? { decidedAt: 'desc' } : { requestedAt: 'asc' },
+    });
     return { items: [
-      ...collections.map((item) => ({ id: item.id, type: 'collection', subtype: null, bookingNo: item.bookingNo, client: item.clientName, summary: approvedOnly ? `${item.method} collection verified` : `${item.method} receipt to verify`, amount: Number(item.amount), submittedAt: item.submittedAt.toISOString(), submittedBy: item.recordedBy, status: approvedOnly ? 'Verified' : item.status, decisionReason: item.decisionReason })),
       ...refunds.map((item) => ({ id: item.id, type: 'refund', subtype: null, bookingNo: item.bookingNo, client: item.clientName, summary: `${approvedOnly ? 'Refund approved' : 'Refund requested'}: ${item.reason}`, amount: Number(item.amount), submittedAt: item.requestedAt.toISOString(), submittedBy: item.requestedBy, status: item.status, decisionReason: item.decisionReason })),
     ] };
   }
 
   async approvalMine(actor: string) {
-    const [collections, refunds] = await Promise.all([
-      this.prisma.collection.findMany({ where: { recordedBy: actor }, orderBy: { createdAt: 'desc' } }),
-      this.prisma.refundRequest.findMany({ where: { requestedBy: actor }, orderBy: { requestedAt: 'desc' } }),
-    ]);
+    const refunds = await this.prisma.refundRequest.findMany({ where: { requestedBy: actor }, orderBy: { requestedAt: 'desc' } });
     return { items: [
-      ...collections.map((item) => ({ id: item.id, type: 'collection', subtype: null, method: item.method, bookingNo: item.bookingNo, client: item.clientName, summary: `${item.method} collection`, amount: Number(item.amount), submittedAt: item.submittedAt.toISOString(), submittedBy: item.recordedBy, status: item.status === 'PENDING' || item.status === 'VERIFYING' ? 'Pending' : item.status === 'VERIFIED' ? 'Verified' : item.status === 'WITHDRAWN' ? 'Withdrawn' : 'Rejected', decisionReason: item.decisionReason })),
       ...refunds.map((item) => ({ id: item.id, type: 'refund', subtype: null, bookingNo: item.bookingNo, client: item.clientName, summary: `Refund requested: ${item.reason}`, amount: Number(item.amount), submittedAt: item.requestedAt.toISOString(), submittedBy: item.requestedBy, status: item.status === 'Requested' ? 'Pending' : item.status, decisionReason: item.decisionReason })),
     ] };
   }
 
   async approvalDetail(type: string, id: string, actor: string, admin: boolean) {
-    const item = type === 'collection'
-      ? await this.prisma.collection.findUnique({ where: { id } })
-      : await this.prisma.refundRequest.findUnique({ where: { id }, include: { collection: true } });
+    if (type !== 'refund') throw new BadRequestException('Unsupported approval type');
+    const item = await this.prisma.refundRequest.findUnique({ where: { id }, include: { collection: true } });
     if (!item) throw new NotFoundException('Approval item not found');
-    const owner = type === 'collection' ? (item as { recordedBy: string }).recordedBy : (item as { requestedBy: string }).requestedBy;
+    const owner = item.requestedBy;
     if (!admin && owner !== actor) throw new ForbiddenException('You can only view your own submissions');
     const audit = await this.prisma.approvalAuditEvent.findMany({ where: { itemType: type, itemId: id }, orderBy: { createdAt: 'asc' } });
     return { ...item, audit };
   }
 
   async decideApproval(type: string, id: string, actor: string, decision: 'approve' | 'reject', reason = '') {
+    if (type !== 'refund') throw new BadRequestException('Unsupported approval type');
     if (decision === 'reject' && !reason.trim()) throw new BadRequestException('A rejection reason is required');
-    if (type === 'collection') {
-      const current = await this.prisma.collection.findUnique({ where: { id } });
-      if (!current || !['PENDING', 'VERIFYING'].includes(current.status)) throw new ConflictException('This approval item has already been decided');
-      if (current.recordedBy === actor) throw new ConflictException('You cannot decide your own submission');
-      if (decision === 'approve') {
-        const verified = await this.verify(id, actor);
-        return verified;
-      }
-      return this.prisma.$transaction(async (tx) => {
-        const changed = await tx.collection.updateMany({ where: { id, status: 'PENDING' }, data: { status: 'REJECTED', rejectedBy: actor, rejectedAt: new Date(), decisionReason: reason.trim() } });
-        if (changed.count !== 1) throw new ConflictException('This approval item has already been decided');
-        await tx.approvalAuditEvent.create({ data: { itemType: type, itemId: id, actorId: actor, action: 'rejected', reason: reason.trim() } });
-        const rejected = await tx.collection.findUniqueOrThrow({ where: { id } });
-        await queueNotifications(tx, collectionDecidedNotices(rejected));
-        return rejected;
-      });
-    }
     const request = await this.prisma.refundRequest.findUnique({ where: { id } });
     if (!request || request.status !== 'Requested') throw new ConflictException('This approval item has already been decided');
     if (request.requestedBy === actor) throw new ConflictException('You cannot decide your own submission');
@@ -435,31 +389,7 @@ export class CollectionsService {
   }
 
   async changeApprovalStatus(type: string, id: string, actor: string, action: 'withdraw' | 'resubmit', input: Record<string, unknown> = {}) {
-    if (type === 'collection') {
-      const current = await this.prisma.collection.findUnique({ where: { id } });
-      if (!current || current.recordedBy !== actor) throw new ForbiddenException('You can only change your own submissions');
-      if (action === 'withdraw') return this.prisma.$transaction(async (tx) => {
-        const changed = await tx.collection.updateMany({ where: { id, status: 'PENDING' }, data: { status: 'WITHDRAWN' } });
-        if (changed.count !== 1) throw new ConflictException('Only pending submissions can be withdrawn');
-        await tx.approvalAuditEvent.create({ data: { itemType: type, itemId: id, actorId: actor, action: 'withdrawn' } });
-        return tx.collection.findUniqueOrThrow({ where: { id } });
-      });
-      if (current.status !== 'REJECTED') throw new ConflictException('Only rejected submissions can be resubmitted');
-      const method = String(input.method ?? current.method);
-      const reference = String(input.reference ?? current.reference).trim();
-      const value = input.amount === undefined ? current.amount : amount(input.amount);
-      if (!METHODS.includes(method) || !reference || reference.length > 100) throw new BadRequestException('Valid payment method and reference are required');
-      return this.prisma.$transaction(async (tx) => {
-        const changed = await tx.collection.updateMany({ where: { id, status: 'REJECTED', recordedBy: actor }, data: {
-          amount: value, method, reference, status: 'PENDING', submittedAt: new Date(), rejectedBy: null, rejectedAt: null, decisionReason: null,
-        } });
-        if (changed.count !== 1) throw new ConflictException('Only rejected submissions can be resubmitted');
-        await tx.approvalAuditEvent.create({ data: { itemType: type, itemId: id, actorId: actor, action: 'resubmitted' } });
-        const resubmitted = await tx.collection.findUniqueOrThrow({ where: { id } });
-        await queueNotifications(tx, collectionSubmittedNotices(resubmitted));
-        return resubmitted;
-      });
-    }
+    if (type !== 'refund') throw new BadRequestException('Unsupported approval type');
     const current = await this.prisma.refundRequest.findUnique({ where: { id } });
     if (!current || current.requestedBy !== actor) throw new ForbiddenException('You can only change your own submissions');
     if (action === 'resubmit') {
@@ -657,13 +587,16 @@ export class CollectionsService {
   }
 
   /** Spec bms/0043: the sales rows dated from..to (both included), in the whole list's order. */
-  async salesRange(from: unknown, to: unknown, completedOnly = false) {
-    return this.salesRows({ from: salesDate(from, 'from'), to: salesDate(to, 'to') }, completedOnly);
+  async salesRange(from: unknown, to: unknown, completedOnly = false, submittedOnly = false) {
+    const range = { from: salesDate(from, 'from'), to: salesDate(to, 'to') };
+    if (submittedOnly) return (await this.submittedReportsInRange(range.from, range.to)).flatMap((report) => report.items);
+    return this.salesRows(range, completedOnly);
   }
 
   /** Spec bms/0043: one page of the sales list (CS Daily Sales), with the whole list's count. */
-  async salesPage(offset: number, limit: number | 'all', completedOnly = false) {
-    const rows = await this.salesRows({}, completedOnly);
+  async salesPage(offset: number, limit: number | 'all', completedOnly = false, date?: unknown) {
+    const day = date === undefined ? undefined : salesDate(date, 'date');
+    const rows = await this.salesRows(day ? { from: day, to: day } : {}, completedOnly);
     const items = rows.slice(offset, limit === 'all' ? undefined : offset + limit);
     return { items, total: rows.length, offset, limit };
   }
@@ -671,8 +604,8 @@ export class CollectionsService {
   /** Spec bms/0043: the Admin Sales Report's Yearly view, each month's trips and money counted in the database. */
   async salesYear(year: unknown) {
     if (typeof year !== 'string' || !/^\d{4}$/.test(year)) throw new BadRequestException('year must be four digits');
-    const rows = await this.salesRows({ from: `${year}-01-01`, to: `${year}-12-31` }, false);
-    const byMonth = new Map<string, Array<ReturnType<CollectionsService['saleRow']> | ReturnType<CollectionsService['dailySaleRow']>>>();
+    const rows = (await this.submittedReportsInRange(`${year}-01-01`, `${year}-12-31`)).flatMap((report) => report.items);
+    const byMonth = new Map<string, SubmittedSalesRow[]>();
     for (const row of rows) { const month = row.date.slice(5, 7); byMonth.set(month, [...(byMonth.get(month) ?? []), row]); }
     const months = Array.from({ length: 12 }, (_, index) => {
       const month = String(index + 1).padStart(2, '0');
@@ -859,6 +792,27 @@ export class CollectionsService {
     return [...reports.map(({ id, date: reportDate, version, submittedAt, submittedBy, summary, items }) => ({
       id, date: reportDate, version, submittedAt, submittedBy, summary, transactionCount: Array.isArray(items) ? items.length : 0,
     })), ...legacyRows].sort((a, b) => b.date.localeCompare(a.date) || b.version - a.version);
+  }
+
+  /** Latest submitted snapshot for each report date, with legacy submissions reconstructed once. */
+  private async submittedReportsInRange(from: string, to: string): Promise<Array<{ date: string; items: SubmittedSalesRow[] }>> {
+    const date = { gte: from, lte: to };
+    const [reports, legacy] = await Promise.all([
+      this.prisma.dailySalesReport.findMany({ where: { date }, orderBy: [{ date: 'desc' }, { version: 'desc' }] }),
+      this.prisma.dailySubmission.findMany({ where: { date }, orderBy: { date: 'desc' } }),
+    ]);
+    const latest = new Map<string, { date: string; items: SubmittedSalesRow[] }>();
+    for (const report of reports) {
+      if (latest.has(report.date)) continue;
+      latest.set(report.date, { date: report.date, items: Array.isArray(report.items) ? report.items as unknown as SubmittedSalesRow[] : [] });
+    }
+    const missingLegacy = legacy.filter((item) => !latest.has(item.date));
+    const reconstructed = await Promise.all(missingLegacy.map(async (item) => {
+      const report = await this.submittedReport(item.date, String(item.version));
+      return { date: item.date, items: Array.isArray(report.items) ? report.items as SubmittedSalesRow[] : [] };
+    }));
+    for (const report of reconstructed) latest.set(report.date, report);
+    return [...latest.values()].sort((a, b) => b.date.localeCompare(a.date));
   }
 
   async submittedReport(date: string, version?: string) {
