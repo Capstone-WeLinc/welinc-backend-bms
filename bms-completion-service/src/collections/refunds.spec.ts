@@ -60,6 +60,7 @@ function setup() {
     refundRequest: table([], () => ({ status: 'Requested', requestedAt: new Date(), decisionReason: null })),
     approvalAuditEvent: table([]),
     dailySubmission: table([]),
+    dailySalesTransaction: table([]),
     notificationOutbox: table([]),
     $executeRaw: async () => 0,
   };
@@ -83,7 +84,7 @@ function setup() {
   const addVerifiedCollection = (amount = '1000.00') =>
     prisma.collection.rows[prisma.collection.rows.push({
       id: randomUUID(), bookingUuid: BOOKING, bookingNo: 'BK-001', bookingIdAlias: 'B-001', clientName: 'Juan',
-      amount, method: 'GCash', reference: 'REF1', status: 'VERIFIED', businessDate: '2026-11-20',
+      amount, method: 'GCash', reference: 'REF1', status: 'VERIFIED', sourceKey: null, businessDate: '2026-11-20',
       garage: 'G', deliveryType: 'Inhouse', plateNumber: 'ABC', assignedTeam: 'T', recordedBy: 'cs-1',
     }) - 1];
 

@@ -77,6 +77,14 @@ export class CollectionsController {
     return this.collections.summary(date, completedOnly === 'true');
   }
 
+  @Get('daily-sales/reports') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
+  reportHistory(@Query('date') date?: string) { return this.collections.reportHistory(date); }
+
+  @Get('daily-sales/reports/:date') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
+  submittedReport(@Param('date') date: string, @Query('version') version?: string) {
+    return this.collections.submittedReport(date, version);
+  }
+
   @Get('daily-sales/drafts') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
   drafts(@Req() request: ActorRequest) {
     const roles = (request as ActorRequest & { bmsIdentity?: { roles?: Array<{ role: string; system: string }> } }).bmsIdentity?.roles ?? [];
@@ -89,6 +97,6 @@ export class CollectionsController {
     return this.collections.submitDrafts(body ?? {}, actor(request));
   }
 
-  @Post('daily-sales/submit') @BmsRoles('CUSTOMER_SUPPORT', 'ADMIN')
+  @Post('daily-sales/submit') @BmsRoles('CUSTOMER_SUPPORT')
   submit(@Query('date') date: string, @Req() request: ActorRequest) { return this.collections.submit(date, actor(request)); }
 }

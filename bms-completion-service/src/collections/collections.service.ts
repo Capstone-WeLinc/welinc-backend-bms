@@ -6,12 +6,13 @@ import { BookingClient } from '../booking-client.service';
 import { DispatchClient } from '../dispatch-client.service';
 import { queueNotifications } from '../notifications/notification-outbox';
 import { collectionDecidedNotices, collectionSubmittedNotices, refundDecidedNotices, refundSubmittedNotices } from '../notifications/completion-notices';
-import { salesCountSql, salesDate, salesPageSql, salesYearSql, type SalesKey, type SalesMonth, type SalesRange } from './sales-queries';
+import { salesDate, type SalesRange } from './sales-queries';
 
 const METHODS = ['Cash', 'BDO', 'GCash', 'Xendit'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const money = (value: Prisma.Decimal | string | number) => `₱${Number(value).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const cents = (value: Prisma.Decimal | string | number) => Math.round(Number(value) * 100);
+const toCents = (value: string | number | null | undefined) => Math.round(Number(String(value ?? '').replace(/[^0-9.-]/g, '')) * 100) || 0;
 /** The client's downpayment recorded on the booking counts as already paid against its balance. */
 const downpaymentCents = (booking: { downpayment?: string | number | null }) => booking.downpayment == null ? 0 : cents(booking.downpayment);
 
@@ -662,41 +663,32 @@ export class CollectionsService {
 
   /** Spec bms/0043: one page of the sales list (CS Daily Sales), with the whole list's count. */
   async salesPage(offset: number, limit: number | 'all', completedOnly = false) {
-    const [keys, [{ total }]] = await Promise.all([
-      this.prisma.$queryRaw<SalesKey[]>(salesPageSql(completedOnly, offset, limit)),
-      this.prisma.$queryRaw<Array<{ total: number }>>(salesCountSql(completedOnly)),
-    ]);
-    const ids = [...new Set(keys.map((key) => key.collection_id))];
-    const refundIds = keys.flatMap((key) => key.refund_id ? [key.refund_id] : []);
-    const [collections, refunds] = await Promise.all([
-      ids.length ? this.prisma.collection.findMany({ where: { id: { in: ids } } }) : [],
-      refundIds.length ? this.prisma.refund.findMany({ where: { id: { in: refundIds } } }) : [],
-    ]);
-    const collection = new Map(collections.map((item) => [item.id, item]));
-    const refund = new Map(refunds.map((item) => [item.id, item]));
-    const items = keys.map((key) => {
-      const original = collection.get(key.collection_id)!;
-      const item = key.refund_id ? refund.get(key.refund_id)! : null;
-      return item ? this.saleRow(original, -cents(item.amount), true, item.id, item.businessDate, item.reason) : this.saleRow(original, cents(original.amount), true);
-    });
-    return { items, total, offset, limit };
+    const rows = await this.salesRows({}, completedOnly);
+    const items = rows.slice(offset, limit === 'all' ? undefined : offset + limit);
+    return { items, total: rows.length, offset, limit };
   }
 
   /** Spec bms/0043: the Admin Sales Report's Yearly view, each month's trips and money counted in the database. */
   async salesYear(year: unknown) {
     if (typeof year !== 'string' || !/^\d{4}$/.test(year)) throw new BadRequestException('year must be four digits');
-    const found = new Map((await this.prisma.$queryRaw<SalesMonth[]>(salesYearSql(year))).map((row) => [row.month, row]));
-    const peso = (value: bigint | undefined) => Number(value ?? 0n) / 100;
+    const rows = await this.salesRows({ from: `${year}-01-01`, to: `${year}-12-31` }, false);
+    const byMonth = new Map<string, Array<ReturnType<CollectionsService['saleRow']> | ReturnType<CollectionsService['dailySaleRow']>>>();
+    for (const row of rows) { const month = row.date.slice(5, 7); byMonth.set(month, [...(byMonth.get(month) ?? []), row]); }
     const months = Array.from({ length: 12 }, (_, index) => {
       const month = String(index + 1).padStart(2, '0');
-      const row = found.get(month);
-      return { month, inHouse: row?.in_house ?? 0, subcontract: row?.subcontract ?? 0, cash: peso(row?.cash), bdo: peso(row?.bdo),
-        gcash: peso(row?.gcash), xendit: peso(row?.xendit), totalSales: peso(row?.total) };
+      const data = byMonth.get(month) ?? [];
+      return { month, inHouse: data.filter((row) => row.type === 'Inhouse' && toCents(row.totalDailySales) >= 0).length,
+        subcontract: data.filter((row) => row.type === 'Subcon' && toCents(row.totalDailySales) >= 0).length,
+        cash: data.reduce((sum, row) => sum + toCents(row.cashPayment), 0) / 100,
+        bdo: data.reduce((sum, row) => sum + toCents(row.bdoPayment), 0) / 100,
+        gcash: data.reduce((sum, row) => sum + toCents(row.gcashPayment), 0) / 100,
+        xendit: data.reduce((sum, row) => sum + toCents(row.xenditPayment), 0) / 100,
+        totalSales: data.reduce((sum, row) => sum + toCents(row.totalDailySales), 0) / 100 };
     });
-    const sum = (field: 'cash' | 'bdo' | 'gcash' | 'xendit' | 'total') => peso([...found.values()].reduce((total, row) => total + BigInt(row[field]), 0n));
-    const count = (field: 'in_house' | 'subcontract') => [...found.values()].reduce((total, row) => total + row[field], 0);
-    return { year, months, total: { inHouse: count('in_house'), subcontract: count('subcontract'), cash: sum('cash'), bdo: sum('bdo'),
-      gcash: sum('gcash'), xendit: sum('xendit'), totalSales: sum('total') } };
+    const total = months.reduce((sum, row) => ({ inHouse: sum.inHouse + row.inHouse, subcontract: sum.subcontract + row.subcontract,
+      cash: sum.cash + row.cash, bdo: sum.bdo + row.bdo, gcash: sum.gcash + row.gcash, xendit: sum.xendit + row.xendit,
+      totalSales: sum.totalSales + row.totalSales }), { inHouse: 0, subcontract: 0, cash: 0, bdo: 0, gcash: 0, xendit: 0, totalSales: 0 });
+    return { year, months, total };
   }
 
   /**
@@ -707,11 +699,12 @@ export class CollectionsService {
   private async salesRows(range: SalesRange, completedOnly: boolean) {
     const businessDate = range.from !== undefined || range.to !== undefined
       ? { ...(range.from !== undefined && { gte: range.from }), ...(range.to !== undefined && { lte: range.to }) } : undefined;
-    let collections = await this.prisma.collection.findMany({ where: { status: 'VERIFIED', ...(businessDate && { businessDate }) }, orderBy: { collectedAt: 'desc' } });
+    let collections = await this.prisma.collection.findMany({ where: { status: 'VERIFIED', sourceKey: null, ...(businessDate && { businessDate }) }, orderBy: { collectedAt: 'desc' } });
     const refunds = await this.prisma.refund.findMany({ where: { projectionState: 'SYNCED', ...(businessDate && { businessDate }) }, orderBy: { refundedAt: 'desc' } });
+    const transactions = await this.prisma.dailySalesTransaction.findMany({ where: businessDate ? { reportDate: businessDate } : undefined, orderBy: { finalizedAt: 'desc' } });
     const loaded = new Set(collections.map((item) => item.id));
     const elsewhere = [...new Set(refunds.map((item) => item.collectionId).filter((id) => !loaded.has(id)))];
-    let originals = elsewhere.length ? await this.prisma.collection.findMany({ where: { id: { in: elsewhere }, status: 'VERIFIED' } }) : [];
+    let originals = elsewhere.length ? await this.prisma.collection.findMany({ where: { id: { in: elsewhere }, status: 'VERIFIED', sourceKey: null } }) : [];
     if (completedOnly) {
       const completed = await this.completedBookingUuids([...new Set([...collections, ...originals].map((item) => item.bookingUuid))]);
       collections = collections.filter((item) => completed.has(item.bookingUuid));
@@ -724,7 +717,39 @@ export class CollectionsService {
       const original = byId.get(refund.collectionId);
       if (original) rows.push(this.saleRow(original, -cents(refund.amount), true, refund.id, refund.businessDate, refund.reason));
     }
+    const reportDates = [...new Set(transactions.map((item) => item.reportDate))];
+    const snapshots = reportDates.length ? await this.prisma.dailySalesReport.findMany({ where: { date: { in: reportDates } }, orderBy: [{ date: 'asc' }, { version: 'desc' }] }) : [];
+    const submittedIds = new Set<string>();
+    const latestSnapshotDate = new Set<string>();
+    for (const report of snapshots) {
+      if (latestSnapshotDate.has(report.date)) continue;
+      latestSnapshotDate.add(report.date);
+      if (Array.isArray(report.items)) for (const row of report.items) {
+        if (row && typeof row === 'object' && 'id' in row && typeof row.id === 'string') submittedIds.add(row.id);
+      }
+    }
+    rows.push(...transactions.map((item) => this.dailySaleRow(item, submittedIds.has(item.id))));
     return rows.sort((a, b) => b.date.localeCompare(a.date));
+  }
+
+  private dailySaleRow(item: {
+    id: string; bookingId: string; bookingNo: string; clientName: string; reportDate: string; bookingAmount: unknown;
+    addOnAmount: unknown; totalAmount: unknown; bookingMethod: string; addOnMethod: string | null; garage: string;
+    deliveryType: string; plateNumber: string; assignedTeam: string; issueReported: boolean;
+  }, submitted: boolean) {
+    const bookingCents = cents(item.bookingAmount as number);
+    const addOnCents = cents(item.addOnAmount as number);
+    const total = money(Number(item.totalAmount));
+    const methodAmount = (method: string) => money(((item.bookingMethod === method ? bookingCents : 0) + (item.addOnMethod === method ? addOnCents : 0)) / 100);
+    return {
+      id: item.id, bookingId: item.bookingId, bookingNo: item.bookingNo, clientName: item.clientName,
+      date: item.reportDate, garage: item.garage, type: item.deliveryType, plateNumber: item.plateNumber, assignedTeam: item.assignedTeam,
+      amount: total, sourceType: 'post-service', bookingAmount: money(Number(item.bookingAmount)), addOnAmount: money(Number(item.addOnAmount)),
+      paymentRemarks: [item.issueReported ? 'Issue reported' : '', addOnCents > 0 && !item.addOnMethod ? 'Add-ons unpaid' : ''].filter(Boolean).join(' · '), cashPayment: methodAmount('Cash'),
+      bdoPayment: methodAmount('BDO'), gcashPayment: methodAmount('GCash'), xenditPayment: methodAmount('Xendit'),
+      totalDailySales: total, dateOfPayment: item.reportDate, traceNo: item.bookingNo, checkedBy: '', notedBy: '', approvedBy: '',
+      status: submitted ? 'Submitted' : 'Draft', reportStatus: submitted ? 'Submitted' : 'Draft',
+    };
   }
 
   private saleRow(item: { id: string; bookingIdAlias: string; bookingNo: string; clientName: string; method: string; reference: string; businessDate: string;
@@ -734,7 +759,7 @@ export class CollectionsService {
     return {
       id, bookingId: item.bookingIdAlias, bookingNo: item.bookingNo, clientName: item.clientName,
       date, garage: item.garage, type: item.deliveryType, plateNumber: item.plateNumber, assignedTeam: item.assignedTeam,
-      amount: formatted, paymentRemarks: remarks, cashPayment: item.method === 'Cash' ? formatted : zero,
+      amount: formatted, sourceType: 'collection', paymentRemarks: remarks, cashPayment: item.method === 'Cash' ? formatted : zero,
       bdoPayment: item.method === 'BDO' ? formatted : zero, gcashPayment: item.method === 'GCash' ? formatted : zero,
       xenditPayment: item.method === 'Xendit' ? formatted : zero, totalDailySales: formatted,
       dateOfPayment: date, traceNo: item.reference, checkedBy: '', notedBy: '', approvedBy: '',
@@ -782,16 +807,75 @@ export class CollectionsService {
 
   async submit(date: string, actor: string) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new BadRequestException('Invalid date');
-    const row = await this.prisma.$transaction(async (tx) => {
+    const report = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`date:${date}`}, 0))`;
-      const unsettledCollections = await tx.collection.count({ where: { businessDate: date, status: 'VERIFYING' } });
-      const unsettledRefunds = await tx.refund.count({ where: { businessDate: date, projectionState: 'PENDING' } });
-      if (unsettledCollections || unsettledRefunds) throw new ConflictException('Sales have pending payment updates; retry after repair');
-      const verified = await tx.collection.count({ where: { businessDate: date, status: 'VERIFIED' } });
-      const refunded = await tx.refund.count({ where: { businessDate: date, projectionState: 'SYNCED' } });
-      if (!verified && !refunded) throw new ConflictException('No verified collections for this date');
-      return tx.dailySubmission.upsert({ where: { date }, create: { date, submittedAt: new Date(), submittedBy: actor }, update: {} });
+      const items = await this.salesRows({ from: date, to: date }, false);
+      if (!items.length) throw new ConflictException('No sales transactions for this date');
+      const summary = this.reportSummary(date, items);
+      const latest = await tx.dailySalesReport.findFirst({ where: { date }, orderBy: { version: 'desc' }, select: { version: true } });
+      const version = (latest?.version ?? 0) + 1;
+      const submittedAt = new Date();
+      const saved = await tx.dailySalesReport.create({ data: {
+        date, version, submittedAt, submittedBy: actor,
+        summary: summary as Prisma.InputJsonValue, items: items as unknown as Prisma.InputJsonValue,
+      } });
+      await tx.dailySubmission.upsert({
+        where: { date }, create: { date, version, submittedAt, submittedBy: actor },
+        update: { version, submittedAt, submittedBy: actor },
+      });
+      return saved;
     });
-    return { date, submitted: 1, total: (await this.sales(true)).filter((item) => item.date === date).length, submittedAt: row.submittedAt };
+    return { date, version: report.version, submitted: true, total: (report.items as unknown[]).length, summary: report.summary, submittedAt: report.submittedAt };
+  }
+
+  private reportSummary(date: string, items: Array<{ type: string; cashPayment: string; bdoPayment: string; gcashPayment: string; xenditPayment: string; totalDailySales: string }>) {
+    const sum = (field: 'cashPayment' | 'bdoPayment' | 'gcashPayment' | 'xenditPayment' | 'totalDailySales') =>
+      money(items.reduce((total, item) => total + toCents(item[field]), 0) / 100);
+    return {
+      date,
+      transactionCount: items.filter((item) => toCents(item.totalDailySales) >= 0).length,
+      totalInHouse: items.filter((item) => item.type === 'Inhouse' && toCents(item.totalDailySales) >= 0).length,
+      totalSubcontracted: items.filter((item) => item.type === 'Subcon' && toCents(item.totalDailySales) >= 0).length,
+      totalCash: sum('cashPayment'), totalBdo: sum('bdoPayment'), totalGcash: sum('gcashPayment'),
+      totalXendit: sum('xenditPayment'), totalSales: sum('totalDailySales'),
+    };
+  }
+
+  async reportHistory(date?: string) {
+    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new BadRequestException('Invalid date');
+    const [reports, legacy] = await Promise.all([
+      this.prisma.dailySalesReport.findMany({ where: date ? { date } : undefined, orderBy: [{ date: 'desc' }, { version: 'desc' }] }),
+      this.prisma.dailySubmission.findMany({ where: date ? { date } : undefined, orderBy: { date: 'desc' } }),
+    ]);
+    const coveredDates = new Set(reports.map((report) => report.date));
+    const legacyRows = await Promise.all(legacy.filter((item) => !coveredDates.has(item.date)).map(async (item) => {
+      const rawItems = await this.salesRows({ from: item.date, to: item.date }, false);
+      const transactions = await this.prisma.dailySalesTransaction.findMany({ where: { reportDate: item.date, finalizedAt: { lte: item.submittedAt } }, select: { id: true } });
+      const transactionIds = new Set(transactions.map((row) => row.id));
+      const items = rawItems.filter((row) => row.sourceType !== 'post-service' || transactionIds.has(row.id));
+      return { id: `legacy:${item.date}`, date: item.date, version: item.version, submittedAt: item.submittedAt,
+        submittedBy: item.submittedBy, summary: this.reportSummary(item.date, items), transactionCount: items.length };
+    }));
+    return [...reports.map(({ id, date: reportDate, version, submittedAt, submittedBy, summary, items }) => ({
+      id, date: reportDate, version, submittedAt, submittedBy, summary, transactionCount: Array.isArray(items) ? items.length : 0,
+    })), ...legacyRows].sort((a, b) => b.date.localeCompare(a.date) || b.version - a.version);
+  }
+
+  async submittedReport(date: string, version?: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new BadRequestException('Invalid date');
+    const versionNumber = version === undefined ? undefined : Number(version);
+    if (versionNumber !== undefined && (!Number.isInteger(versionNumber) || versionNumber < 1)) throw new BadRequestException('Invalid report version');
+    const report = versionNumber === undefined
+      ? await this.prisma.dailySalesReport.findFirst({ where: { date }, orderBy: { version: 'desc' } })
+      : await this.prisma.dailySalesReport.findUnique({ where: { date_version: { date, version: versionNumber } } });
+    if (report) return report;
+    const legacy = await this.prisma.dailySubmission.findUnique({ where: { date } });
+    if (!legacy || (versionNumber !== undefined && versionNumber !== legacy.version)) throw new NotFoundException('Submitted Daily Sales Report not found');
+    const rawItems = await this.salesRows({ from: date, to: date }, false);
+    const transactions = await this.prisma.dailySalesTransaction.findMany({ where: { reportDate: date, finalizedAt: { lte: legacy.submittedAt } }, select: { id: true } });
+    const transactionIds = new Set(transactions.map((row) => row.id));
+    const items = rawItems.filter((row) => row.sourceType !== 'post-service' || transactionIds.has(row.id));
+    return { id: `legacy:${date}`, date, version: legacy.version, submittedAt: legacy.submittedAt, submittedBy: legacy.submittedBy,
+      summary: this.reportSummary(date, items), items };
   }
 }
