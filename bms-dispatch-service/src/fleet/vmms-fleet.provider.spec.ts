@@ -93,12 +93,15 @@ describe("VMMS fleet consumer", () => {
     await expect(fleet.vehicles()).resolves.toMatchObject([{ status: "UNDER_REPAIR" }]);
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
-  it("uses a remembered lifecycle event to explain an inactive truck", async () => {
-    lifecycleLookup.mockResolvedValue({ changeType: "VEHICLE_DEACTIVATED" });
+  it.each([
+    ["VEHICLE_DEACTIVATED", "Vehicle was deactivated in VMMS"],
+    ["VEHICLE_DELETED", "Vehicle was deleted from VMMS"],
+  ] as const)("uses a remembered %s lifecycle event to explain an inactive truck", async (changeType, message) => {
+    lifecycleLookup.mockResolvedValue({ changeType });
     fetchMock.mockResolvedValueOnce(new Response("{}", { status: 404 }));
     await expect(fleet.assignmentResources("v1", "d1")).rejects.toMatchObject({
       status: 409,
-      response: { code: "VEHICLE_UNAVAILABLE", message: "Vehicle was deactivated in VMMS" },
+      response: { code: "VEHICLE_UNAVAILABLE", message },
     });
   });
   it("fails closed on VMMS outages and missing vehicles", async () => {

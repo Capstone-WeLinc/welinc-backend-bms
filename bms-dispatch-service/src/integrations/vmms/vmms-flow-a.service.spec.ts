@@ -255,34 +255,37 @@ describe('VMMS Flow A reconciliation', () => {
     expect(h.impacts.has(safeBooking)).toBe(false);
   });
 
-  it('records deactivation from A3 and flags every upcoming trip', async () => {
-    const bookingUuid = uuid();
-    const h = harness({
-      assignments: [{ bookingUuid, vehicleId: availableTruck, serviceDate: addDays(today, 30) }],
-      statuses: [{
-        vehicleId: availableTruck,
-        plateNumber: 'READY-1',
-        status: 'AVAILABLE',
-        eventVersion: 1,
-        occurredAt: new Date(),
-      }],
-    });
+  it.each(['VEHICLE_DEACTIVATED', 'VEHICLE_DELETED'] as const)(
+    'records %s from A3 and flags every upcoming trip',
+    async (changeType) => {
+      const bookingUuid = uuid();
+      const h = harness({
+        assignments: [{ bookingUuid, vehicleId: availableTruck, serviceDate: addDays(today, 30) }],
+        statuses: [{
+          vehicleId: availableTruck,
+          plateNumber: 'READY-1',
+          status: 'AVAILABLE',
+          eventVersion: 1,
+          occurredAt: new Date(),
+        }],
+      });
 
-    await h.service.applyFleetChange(h.tx as never, {
-      eventId: uuid(),
-      entityType: 'VEHICLE',
-      entityId: availableTruck,
-      changeType: 'VEHICLE_DEACTIVATED',
-      occurredAt: new Date().toISOString(),
-    });
+      await h.service.applyFleetChange(h.tx as never, {
+        eventId: uuid(),
+        entityType: 'VEHICLE',
+        entityId: availableTruck,
+        changeType,
+        occurredAt: new Date().toISOString(),
+      });
 
-    expect(h.lifecycles.get(availableTruck)?.changeType).toBe('VEHICLE_DEACTIVATED');
-    expect(h.impacts.get(bookingUuid)).toMatchObject({
-      cause: 'VEHICLE_DEACTIVATED',
-      serviceDate: addDays(today, 30),
-    });
-    expect(h.notices).toHaveLength(2);
-  });
+      expect(h.lifecycles.get(availableTruck)?.changeType).toBe(changeType);
+      expect(h.impacts.get(bookingUuid)).toMatchObject({
+        cause: changeType,
+        serviceDate: addDays(today, 30),
+      });
+      expect(h.notices).toHaveLength(2);
+    },
+  );
 
   it('leaves statuses, impacts and notifications unchanged when the fresh A1 read fails', async () => {
     const bookingUuid = uuid();
@@ -298,5 +301,93 @@ describe('VMMS Flow A reconciliation', () => {
     expect(h.impacts.size).toBe(0);
     expect(h.notices).toHaveLength(0);
     expect(h.state.get('fleet')).toMatchObject({ lastError: 'VMMS offline' });
+  });
+
+  it('skips reconciliation when another replica holds the advisory lock', async () => {
+    const h = harness({
+      snapshot: [{
+        id: repairTruck,
+        plateNumber: 'REPAIR-1',
+        status: 'UNDER_REPAIR',
+        availabilityVersion: 2,
+        updatedAt,
+      }],
+    });
+    h.tx.$queryRaw.mockResolvedValue([{ locked: false }]);
+
+    await expect(h.service.reconcileFleet('poll')).resolves.toEqual({
+      skipped: true,
+      correctedVehicleCount: 0,
+    });
+
+    expect(h.tx.dispatchAssignment.findMany).not.toHaveBeenCalled();
+    expect(h.tx.vmmsReconciliationState.upsert).not.toHaveBeenCalled();
+  });
+
+  it('clears only VMMS impacts when bookings are reassigned or rescheduled', async () => {
+    const reassignedBooking = uuid();
+    const rescheduledBooking = uuid();
+    const reassigned = { bookingUuid: reassignedBooking, vehicleId: repairTruck, serviceDate: addDays(today, 1) };
+    const rescheduled = { bookingUuid: rescheduledBooking, vehicleId: repairTruck, serviceDate: addDays(today, 1) };
+    const h = harness({
+      assignments: [reassigned, rescheduled],
+      statuses: [{
+        vehicleId: repairTruck,
+        plateNumber: 'REPAIR-1',
+        status: 'UNDER_REPAIR',
+        eventVersion: 1,
+        occurredAt: new Date(),
+      }],
+      impacts: [reassigned, rescheduled].map(({ bookingUuid, serviceDate }) => ({
+        bookingUuid,
+        vehicleId: repairTruck,
+        plateNumber: 'REPAIR-1',
+        cause: 'UNDER_REPAIR',
+        serviceDate,
+        windowEnd: addDays(today, 6),
+        reason: 'Truck REPAIR-1 is under repair in VMMS.',
+      })),
+      snapshot: [
+        { id: repairTruck, plateNumber: 'REPAIR-1', status: 'UNDER_REPAIR', availabilityVersion: 1, updatedAt },
+        { id: availableTruck, plateNumber: 'READY-1', status: 'AVAILABLE', availabilityVersion: 1, updatedAt },
+      ],
+    });
+    reassigned.vehicleId = availableTruck;
+    rescheduled.serviceDate = addDays(today, 20);
+
+    await h.service.reconcileFleet('poll');
+
+    expect(h.impacts.has(reassignedBooking)).toBe(false);
+    expect(h.impacts.has(rescheduledBooking)).toBe(false);
+    expect(h.notices).toHaveLength(0);
+  });
+});
+
+describe('VMMS Flow A catch-up schedule', () => {
+  it('runs at startup, polls every 30 seconds, and runs daily once after 02:00 Manila time', async () => {
+    jest.useFakeTimers();
+    const h = harness();
+    const runs: string[] = [];
+
+    jest.spyOn(h.service, 'reconcileFleet').mockImplementation(async (source) => {
+      runs.push(source);
+      if (source === 'daily') h.state.set('fleet', { lastDailyRunDate: todayInManila() });
+      return { skipped: false, correctedVehicleCount: 0 };
+    });
+    jest.setSystemTime(new Date('2026-12-03T17:59:30.000Z'));
+
+    try {
+      h.service.onModuleInit();
+      expect(runs).toEqual(['startup']);
+
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(runs).toEqual(['startup', 'daily']);
+
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(runs).toEqual(['startup', 'daily', 'poll']);
+    } finally {
+      h.service.onModuleDestroy();
+      jest.useRealTimers();
+    }
   });
 });
