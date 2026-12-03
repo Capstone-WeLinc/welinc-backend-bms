@@ -39,7 +39,7 @@ export function route(
   // The bell (spec bms/0021); booking owns the notifications
   if (/^\/(booking|approvals|notifications)(\/|$)/.test(local))
     return { owner: "booking", path: local, public: false };
-  if (/^\/(dispatch|scheduling|job-order|crew-leave)(\/|$)/.test(local))
+  if (/^\/(dispatch|scheduling|job-order|crew-leave|crew-availability)(\/|$)/.test(local))
     return { owner: "dispatch", path: local, public: false };
   if (/^\/(post-service|daily-sales|collections)(\/|$)/.test(local))
     return { owner: "completion", path: local, public: false };

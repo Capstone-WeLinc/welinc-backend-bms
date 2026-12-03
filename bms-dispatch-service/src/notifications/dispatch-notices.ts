@@ -109,10 +109,17 @@ export function leaveDecidedNotices(row: LeaveRow & { status: string; decidedBy:
 
 /** A crew member on leave still holds a trip that day: Operations reassigns it. */
 export function conflictNotices(conflicts: Array<Record<string, unknown>>): NotificationInput[] {
-  return conflicts.map((item) => ({
-    dedupeKey: `crew.conflict:${String(item.requestId)}:${String(item.bookingUuid)}:${String(item.crewId)}`, role: 'OPERATIONS' as const,
-    kind: 'crew.conflict', title: 'Crew conflict: reassign trip',
-    message: `${String(item.bookingNo ?? 'A booking')} on ${String(item.serviceDate)} — ${String(item.crewName)} is on ${leaveName(String(item.kind))}`,
-    href: '/operations/scheduling', bookingUuid: typeof item.bookingUuid === 'string' ? item.bookingUuid : null,
-  }));
+  return conflicts.map((item) => {
+    const crewRole = item.crewType === 'HELPER' ? 'Helper' : 'Driver';
+    const leaveStatus = item.kind === 'EMERGENCY' ? 'has emergency leave in effect' : 'has an approved leave request';
+    return {
+      dedupeKey: `crew.conflict:${String(item.requestId)}:${String(item.bookingUuid)}:${String(item.crewId)}`,
+      role: 'OPERATIONS',
+      kind: 'crew.conflict',
+      title: 'Crew conflict: reassign trip',
+      message: `${String(item.bookingNo ?? 'A booking')} on ${String(item.serviceDate)} — ${String(item.crewName)} (${crewRole}) ${leaveStatus}. Reassign this trip.`,
+      href: '/operations/scheduling',
+      bookingUuid: typeof item.bookingUuid === 'string' ? item.bookingUuid : null,
+    };
+  });
 }

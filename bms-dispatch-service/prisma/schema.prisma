@@ -189,6 +189,20 @@ model CrewLeaveRequest {
   @@map("crew_leave_requests")
 }
 
+model CrewWeeklyAvailability {
+  id          String   @id @default(uuid()) @db.Uuid
+  crewType    String   @map("crew_type") @db.VarChar(10)
+  crewId      String   @map("crew_id") @db.Uuid
+  weekday     String   @db.VarChar(10)
+  isAvailable Boolean  @map("is_available")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([crewType, crewId, weekday], map: "crew_weekly_availability_crew_day_key")
+  @@index([crewId, crewType], map: "crew_weekly_availability_crew_idx")
+  @@map("crew_weekly_availability")
+}
+
 model CrewLeaveEvent {
   id        String           @id @default(uuid()) @db.Uuid
   requestId String           @map("request_id") @db.Uuid

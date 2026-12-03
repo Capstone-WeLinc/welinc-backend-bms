@@ -19,6 +19,8 @@ import { InternalDispatchController } from './dispatch/internal-dispatch.control
 import { CrewLeaveController } from './crew-leave/crew-leave.controller';
 import { InternalCrewLeaveController } from './crew-leave/internal-crew-leave.controller';
 import { CrewLeaveService } from './crew-leave/crew-leave.service';
+import { CrewAvailabilityController } from './crew-availability/crew-availability.controller';
+import { CrewAvailabilityService } from './crew-availability/crew-availability.service';
 import { NotificationOutbox } from './notifications/notification-outbox';
 import { TeamJobOrdersService } from './dispatch/team-job-orders';
 import { VmmsIntegrationsController } from './integrations/vmms/vmms-integrations.controller';
@@ -26,9 +28,9 @@ import { VmmsEventsService } from './integrations/vmms/vmms-events.service';
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }), BmsAuthModule],
-  controllers: [HealthController, DispatchController, SchedulingController, JobOrderController, FleetController, AuditController, InternalDispatchController, CrewLeaveController, InternalCrewLeaveController, VmmsIntegrationsController],
+  controllers: [HealthController, DispatchController, SchedulingController, JobOrderController, FleetController, AuditController, InternalDispatchController, CrewLeaveController, InternalCrewLeaveController, CrewAvailabilityController, VmmsIntegrationsController],
   providers: [PrismaService, NotificationOutbox, DispatchAuthGuard, DispatchService,
     { provide: FLEET_PROVIDER, useClass: VmmsFleetProvider },
-    FleetService, BookingClient, AuditProvider, CrewLeaveService, TeamJobOrdersService, VmmsEventsService],
+    FleetService, BookingClient, AuditProvider, CrewLeaveService, CrewAvailabilityService, TeamJobOrdersService, VmmsEventsService],
 })
 export class AppModule {}

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { assignedNotices, type CrewMember } from './dispatch-notices';
+import { assignedNotices, conflictNotices, type CrewMember } from './dispatch-notices';
 import { InternalDispatchController } from '../dispatch/internal-dispatch.controller';
 
 const BOOKING = { bookingUuid: randomUUID(), bookingNo: 'BK-0146', client: 'Dela Cruz', date: '2026-12-05' };
@@ -66,6 +66,46 @@ describe('assignedNotices (spec bms/0023)', () => {
     const items = notices([driver(RAMON), helper(MARK)], null, false);
     expect(new Set(items.map((item) => item.dedupeKey)).size).toBe(items.length);
     expect(notices([driver(RAMON), helper(MARK)], null, false).map((item) => item.dedupeKey)).toEqual(items.map((item) => item.dedupeKey));
+  });
+});
+
+describe('conflictNotices (spec bms/0003)', () => {
+  it('tells Operations which approved leave and crew member require reassignment', () => {
+    const item = conflictNotices([{
+      requestId: 'leave-1',
+      bookingUuid: BOOKING.bookingUuid,
+      bookingNo: 'BK-0146',
+      serviceDate: '2026-12-05',
+      crewId: 'driver-1',
+      crewType: 'DRIVER',
+      crewName: 'Ramon Dela Cruz',
+      kind: 'LEAVE',
+      requestStatus: 'Approved',
+    }])[0];
+
+    expect(item).toMatchObject({
+      role: 'OPERATIONS',
+      kind: 'crew.conflict',
+      title: 'Crew conflict: reassign trip',
+      message: 'BK-0146 on 2026-12-05 — Ramon Dela Cruz (Driver) has an approved leave request. Reassign this trip.',
+      href: '/operations/scheduling',
+      bookingUuid: BOOKING.bookingUuid,
+    });
+  });
+
+  it('identifies an emergency as immediately in effect while pending', () => {
+    const item = conflictNotices([{
+      requestId: 'leave-2',
+      bookingUuid: BOOKING.bookingUuid,
+      serviceDate: '2026-12-05',
+      crewId: 'helper-1',
+      crewType: 'HELPER',
+      crewName: 'Mark Anthony',
+      kind: 'EMERGENCY',
+      requestStatus: 'Requested',
+    }])[0];
+
+    expect(item.message).toBe('A booking on 2026-12-05 — Mark Anthony (Helper) has emergency leave in effect. Reassign this trip.');
   });
 });
 

@@ -1,7 +1,7 @@
 import { DirectoryClient } from '../auth/directory.client';
 import { accountFields, linkedCrew } from './crew-roster';
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
-import { CrewLeaveService } from '../crew-leave/crew-leave.service';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { CrewAvailabilityService, validServiceDate } from '../crew-availability/crew-availability.service';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
 import { BookingClient } from '../booking-client.service';
@@ -137,13 +137,8 @@ export class FleetService {
     private readonly directory: DirectoryClient,
     private readonly bookings: BookingClient,
     @Inject(FLEET_PROVIDER) private readonly provider: FleetProvider,
-    @Optional() private readonly leave?: CrewLeaveService,
+    private readonly availability: CrewAvailabilityService,
   ) {}
-
-  /** Crew on approved leave, or on an emergency, today (spec bms/0003). */
-  private async onLeaveToday(ids: string[]) {
-    return this.leave ? this.leave.onLeave(manilaToday(), ids) : new Map();
-  }
 
   garages() { return this.provider.garages(); }
 
@@ -307,34 +302,28 @@ export class FleetService {
     return vehicle;
   }
 
-  async drivers() {
-    const [rows, activeAssignments] = await Promise.all([
-      this.provider.drivers(),
-      this.prisma.dispatchAssignment.findMany({
-        where: { state: { in: ['PENDING', 'CONFIRMED', 'RELEASING'] }, serviceDate: manilaToday() }, select: { driverId: true },
-      }),
-    ]);
-    const assigned = new Set(activeAssignments.map((item) => item.driverId));
-    const away = await this.onLeaveToday(rows.map((driver) => String(driver.id)));
+  async drivers(serviceDate = manilaToday()) {
+    const date = validServiceDate(serviceDate);
+    const rows = await this.provider.drivers();
+    const statuses = await this.availability.forDate('DRIVER', rows.map((driver) => String(driver.id)), date);
     return rows.map((driver) => ({
       ...driver,
-      status: away.has(String(driver.id)) ? 'On Leave' : assigned.has(String(driver.id)) ? 'On Duty' : driver.status || 'Available',
-      ...(away.has(String(driver.id)) && { leaveUntil: away.get(String(driver.id)).endDate }),
+      ...statuses.get(String(driver.id)),
+      status: statuses.get(String(driver.id))?.status ?? 'Unavailable',
+      availabilityReason: statuses.get(String(driver.id))?.reason ?? 'No weekly availability is saved',
     }));
   }
 
   /** Everyone who holds the Helper role in Auth, with their BMS details (spec bms/0012). */
-  async helpers() {
-    const [linked, activeAssignments] = await Promise.all([
-      linkedCrew(this.prisma, this.directory, 'HELPER'),
-      this.prisma.dispatchAssignment.findMany({ where: { state: { in: ['PENDING', 'CONFIRMED', 'RELEASING'] }, serviceDate: manilaToday() }, select: { helperIds: true } }),
-    ]);
-    const assigned = new Set(activeAssignments.flatMap((item) => item.helperIds));
-    const away = await this.onLeaveToday(linked.map(({ row }) => row.id));
+  async helpers(serviceDate = manilaToday()) {
+    const date = validServiceDate(serviceDate);
+    const linked = await linkedCrew(this.prisma, this.directory, 'HELPER');
+    const statuses = await this.availability.forDate('HELPER', linked.map(({ row }) => row.id), date);
     return linked.map(({ row: helper, person }) => ({
       id: helper.id, ...accountFields(person),
-      status: away.has(helper.id) ? 'On Leave' : assigned.has(helper.id) ? 'On Duty' : helper.crewStatus,
-      ...(away.has(helper.id) && { leaveUntil: away.get(helper.id).endDate }),
+      ...statuses.get(helper.id),
+      status: statuses.get(helper.id)?.status ?? 'Unavailable',
+      availabilityReason: statuses.get(helper.id)?.reason ?? 'No weekly availability is saved',
       emergencyName: helper.emergencyName ?? '', emergencyContact: helper.emergencyContact ?? '',
       updatedAt: helper.updatedAt?.toISOString() ?? null,
     }));
@@ -352,12 +341,14 @@ export class FleetService {
     }
     let requiredHelpers = 1;
     let plateNumber: string | null = null;
+    let driverName = '';
     if (!subcon) {
       const { vehicle, driver } = await this.provider.assignmentResources(vehicleId!, driverId!);
       if (!vehicle || vehicle.status !== 'AVAILABLE') throw new ConflictException({code:'VEHICLE_UNAVAILABLE',message:'Vehicle is unavailable'});
       if (!driver || !['Available', 'On Duty'].includes(driver.status ?? 'Available')) {
         throw new BadRequestException('Driver is unavailable');
       }
+      driverName = (await this.provider.drivers()).find((item) => item.id === driverId)?.fullName ?? driverId!;
       requiredHelpers = vehicle.requiredHelpers;
       plateNumber = vehicle.plateNumber;
     }
@@ -365,12 +356,23 @@ export class FleetService {
       throw new BadRequestException('Required helpers are missing or duplicated');
     }
     // Only helpers who hold the role in Auth right now can be assigned.
-    const crew = new Map((await linkedCrew(this.prisma, this.directory, 'HELPER')).map(({ row }) => [row.id, row]));
+    const linkedHelpers = await linkedCrew(this.prisma, this.directory, 'HELPER');
+    const crew = new Map(linkedHelpers.map(({ row }) => [row.id, row]));
+    const helperNames = new Map(linkedHelpers.map(({ row, person }) => [row.id, person.name]));
     const helpers = helperIds.map((id) => crew.get(id));
     if (helpers.some((h) => !h)) throw new BadRequestException('Helper is unavailable');
     // Helpers get the same manual-status check as drivers; before this, helper status was never checked.
     if (helpers.some((h) => !['Available', 'On Duty'].includes(h!.crewStatus || 'Available'))) throw new BadRequestException('Helper is unavailable');
-    if (serviceDate && this.leave) await this.leave.assertAvailable(serviceDate, driverId, helperIds);
+    if (serviceDate) {
+      await this.availability.assertAssignmentAvailability(serviceDate, [
+        ...(!subcon ? [{ type: 'DRIVER' as const, id: driverId!, name: driverName || driverId! }] : []),
+        ...helpers.map((helper, index) => ({
+          type: 'HELPER' as const,
+          id: helperIds[index],
+          name: helperNames.get(helperIds[index]) ?? helperIds[index],
+        })),
+      ]);
+    }
     return { plateNumber };
   }
 

@@ -112,6 +112,15 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
   }
   assert.equal((await query('dispatch','SELECT count(*)::int n FROM drivers')).rows[0].n,people.filter(p=>p.group==='driver').length);
   assert.equal((await query('dispatch','SELECT count(*)::int n FROM helpers')).rows[0].n,people.filter(p=>p.group==='helper').length);
+  const seededAvailability=(await query('dispatch',"SELECT crew_type,count(*)::int AS days,count(DISTINCT crew_id)::int AS people FROM crew_weekly_availability GROUP BY crew_type")).rows;
+  assert.equal(seededAvailability.find(row=>row.crew_type==='DRIVER').days,people.filter(p=>p.group==='driver').length*7);
+  assert.equal(seededAvailability.find(row=>row.crew_type==='HELPER').days,people.filter(p=>p.group==='helper').length*7);
+  const savedDay=(await query('dispatch',"SELECT a.id,a.is_available FROM crew_weekly_availability a JOIN drivers d ON d.id=a.crew_id WHERE a.crew_type='DRIVER' AND a.weekday='MONDAY' LIMIT 1")).rows[0];
+  await query('dispatch','UPDATE crew_weekly_availability SET is_available=NOT is_available WHERE id=$1',[savedDay.id]);
+  const reseed=await cli('dispatch','scripts/seed-crew.mjs');assert.equal(reseed.status,0,reseed.stderr);
+  assert.equal((await query('dispatch','SELECT is_available FROM crew_weekly_availability WHERE id=$1',[savedDay.id])).rows[0].is_available,!savedDay.is_available,'crew seed must preserve a saved availability choice');
+  const patternCount=(await query('dispatch',"SELECT count(DISTINCT days) AS count FROM (SELECT string_agg(weekday, ',' ORDER BY weekday) FILTER (WHERE is_available) AS days FROM crew_weekly_availability GROUP BY crew_type,crew_id) AS schedules")).rows[0].count;
+  assert.ok(patternCount>1,'demo crew should have varied weekly schedules');
   // Spec bms/0030: booking plans on the VMMS fleet; without it, no bookings are invented.
   const unavailable=await cli('booking','scripts/seed-demo.mjs');assert.notEqual(unavailable.status,0);assert.match(unavailable.stderr,/FLEET_UNAVAILABLE/);
   assert.equal((await query('booking','SELECT count(*)::int n FROM bookings')).rows[0].n,0,'fleet preflight must not invent operational fixtures');

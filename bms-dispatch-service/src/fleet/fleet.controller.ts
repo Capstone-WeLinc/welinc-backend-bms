@@ -18,8 +18,8 @@ export class FleetController {
   @Get('vehicles/availability/:id/details') @BmsRoles('ADMIN', 'OPERATIONS') vehicleAvailabilityDetailsCompat(@Param('id') id: string) { return this.fleet.vehicleAvailabilityDetails(id); }
   // Drivers and helpers are everyone with the role in Auth; there is no add or delete here (spec bms/0012).
   // The PATCH routes save only the BMS details.
-  @Get('drivers') @BmsRoles('ADMIN', 'OPERATIONS') drivers() { return this.fleet.drivers(); }
-  @Get('helpers') @BmsRoles('ADMIN', 'OPERATIONS') helpers() { return this.fleet.helpers(); }
+  @Get('drivers') @BmsRoles('ADMIN', 'OPERATIONS') drivers(@Query('date') date?: string) { return this.fleet.drivers(date); }
+  @Get('helpers') @BmsRoles('ADMIN', 'OPERATIONS') helpers(@Query('date') date?: string) { return this.fleet.helpers(date); }
   @Patch('drivers/:id') @BmsRoles('ADMIN') updateDriver(@Param('id') id: string, @Body() body: Record<string, unknown>) { return this.fleet.updateDriver(id, body); }
   @Patch('drivers/:id/status') @BmsRoles('ADMIN') setDriverStatus(@Param('id') id: string, @Body() body: { status: string }) { return this.fleet.updateDriver(id, body); }
   @Patch('helpers/:id') @BmsRoles('ADMIN') updateHelper(@Param('id') id: string, @Body() body: Record<string, unknown>) { return this.fleet.updateHelper(id, body); }

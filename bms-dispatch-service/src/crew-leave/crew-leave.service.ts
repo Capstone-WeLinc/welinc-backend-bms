@@ -61,7 +61,7 @@ export class CrewLeaveService {
    * The crew record linked to this login: an active driver first, then an active helper. The name
    * is the account's name in Auth (spec bms/0012); BMS keeps no copy of it.
    */
-  private async selfCrew(actor: string): Promise<{ type: CrewType; id: string; name: string }> {
+  async resolveSelfCrew(actor: string): Promise<{ type: CrewType; id: string; name: string }> {
     if (UUID.test(actor)) {
       const driver = await this.prisma.driver.findFirst({ where: { userId: actor, isActive: true, deletedAt: null } });
       const helper = driver ? null : await this.prisma.helper.findFirst({ where: { userId: actor, isActive: true } });
@@ -76,7 +76,7 @@ export class CrewLeaveService {
 
   /** One of the signed-in crew member's own requests, with a named history. */
   async selfDetail(id: string, actor: string) {
-    const crew = await this.selfCrew(actor);
+    const crew = await this.resolveSelfCrew(actor);
     const detail = await this.approvalDetail(id);
     if (detail.crewId !== crew.id) throw new ForbiddenException('You can only view your own requests');
     const ids = [detail.requestedBy, detail.decidedBy ?? '', ...detail.audit.map((event) => event.actorId)].filter(Boolean);
@@ -94,28 +94,42 @@ export class CrewLeaveService {
   async fileSelf(input: Record<string, unknown>, actor: string) {
     const kind = String(input.kind ?? '').toUpperCase();
     if (kind !== 'LEAVE' && kind !== 'EMERGENCY') throw new BadRequestException('Choose Leave or Emergency');
+    const requestId = input.id === undefined ? undefined : String(input.id);
+    if (requestId && !UUID.test(requestId)) throw new BadRequestException('Invalid request ID');
     const reason = String(input.reason ?? '').trim();
     if (!reason || reason.length > 500) throw new BadRequestException('A reason is required (500 characters or fewer)');
 
     const today = manilaToday();
-    const startDate = kind === 'EMERGENCY' ? today : calendarDate(input.startDate, 'start date');
+    const startDate = kind === 'EMERGENCY' && input.startDate === undefined
+      ? today
+      : calendarDate(input.startDate, 'start date');
     const endDate = calendarDate(input.endDate ?? startDate, 'end date');
-    if (kind === 'EMERGENCY' && input.startDate !== undefined && input.startDate !== today) {
-      throw new BadRequestException('An emergency starts today');
-    }
-    if (startDate < today) throw new BadRequestException('Leave cannot start in the past');
-    if (endDate < startDate) throw new BadRequestException('The end date must be on or after the start date');
-    if (daysBetween(startDate, endDate) > MAX_LEAVE_DAYS) {
-      throw new BadRequestException(`A request can cover at most ${MAX_LEAVE_DAYS} days; file another request for the rest`);
-    }
 
-    const person = await this.selfCrew(actor);
+    const person = await this.resolveSelfCrew(actor);
     const crewType = person.type;
     const crewId = person.id;
 
-    const filed = await this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       // One filer at a time per person, so two overlapping requests can't both pass the check.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`crew-leave:${crewId}`}, 0))`;
+      if (requestId) {
+        const existing = await tx.crewLeaveRequest.findUnique({ where: { id: requestId } });
+        if (existing) {
+          if (existing.requestedBy !== actor || existing.crewId !== crewId || existing.kind !== kind ||
+            existing.startDate !== startDate || existing.endDate !== endDate || existing.reason !== reason) {
+            throw new ConflictException('This request ID is already in use');
+          }
+          return { filed: existing, created: false };
+        }
+      }
+      if (kind === 'EMERGENCY' && startDate !== today) {
+        throw new BadRequestException('An emergency starts today');
+      }
+      if (startDate < today) throw new BadRequestException('Leave cannot start in the past');
+      if (endDate < startDate) throw new BadRequestException('The end date must be on or after the start date');
+      if (daysBetween(startDate, endDate) > MAX_LEAVE_DAYS) {
+        throw new BadRequestException(`A request can cover at most ${MAX_LEAVE_DAYS} days; file another request for the rest`);
+      }
       const overlap = await tx.crewLeaveRequest.findFirst({ where: {
         crewId, status: { in: ['Requested', 'Approved'] }, startDate: { lte: endDate }, endDate: { gte: startDate },
       } });
@@ -123,16 +137,17 @@ export class CrewLeaveService {
         throw new ConflictException(`You already have a ${kindLabel(overlap.kind).toLowerCase()} request for ${dateRange(overlap)}`);
       }
       const created = await tx.crewLeaveRequest.create({ data: {
+        ...(requestId && { id: requestId }),
         crewType, crewId, crewName: person.name, kind,
         startDate, endDate, reason, requestedBy: actor,
       } });
       await tx.crewLeaveEvent.create({ data: { requestId: created.id, actorId: actor, action: 'filed', reason } });
       await queueNotifications(tx, leaveFiledNotices(created));
-      return created;
+      return { filed: created, created: true };
     });
     // An emergency is in effect at once, so trips it clashes with need a new crew member now
-    if (filed.kind === 'EMERGENCY') await this.notifyConflicts(filed.id);
-    return filed;
+    if (result.created && result.filed.kind === 'EMERGENCY') await this.notifyConflicts(result.filed.id);
+    return result.filed;
   }
 
   /**
@@ -148,14 +163,14 @@ export class CrewLeaveService {
 
   /** The signed-in crew member's own requests, newest first. */
   async selfList(actor: string) {
-    const crew = await this.selfCrew(actor);
+    const crew = await this.resolveSelfCrew(actor);
     return this.prisma.crewLeaveRequest.findMany({ where: { crewId: crew.id }, orderBy: { requestedAt: 'desc' }, take: 200 });
   }
 
   /** A crew member can withdraw their own request while it waits. Withdrawing an emergency ends it at once. */
   async withdrawSelf(id: string, actor: string) {
     if (!UUID.test(id)) throw new BadRequestException('Invalid request ID');
-    const crew = await this.selfCrew(actor);
+    const crew = await this.resolveSelfCrew(actor);
     return this.prisma.$transaction(async (tx) => {
       const current = await tx.crewLeaveRequest.findUnique({ where: { id } });
       if (!current) throw new NotFoundException('Request not found');
@@ -194,11 +209,19 @@ export class CrewLeaveService {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     const crewIds = driverId ? [driverId, ...helperIds] : helperIds;
     const away = await this.onLeave(date, crewIds);
-    const first = crewIds.map((id) => away.get(id)).find(Boolean);
-    if (first) {
+    const conflicts = crewIds.flatMap((id) => {
+      const row = away.get(id);
+      return row ? [row] : [];
+    });
+    if (conflicts.length) {
+      const names = conflicts.map((row) => row.crewName);
+      const descriptions = conflicts.map((row) =>
+        `${row.crewName} is on ${row.kind === 'EMERGENCY' ? 'emergency leave' : 'leave'} until ${row.endDate}`,
+      );
       throw new ConflictException({
         code: 'CREW_ON_LEAVE',
-        message: `${first.crewName} is on ${first.kind === 'EMERGENCY' ? 'emergency leave' : 'leave'} until ${first.endDate}. Choose someone else.`,
+        message: `${descriptions.join('; ')}. Choose someone else.`,
+        conflicts: names,
       });
     }
   }
