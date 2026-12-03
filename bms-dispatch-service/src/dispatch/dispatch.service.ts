@@ -82,36 +82,38 @@ export class DispatchService {
 
   /** Repair legacy/interrupted Pending rows from their authoritative assignment without resending notices. */
   private async catchUpDistributions(only?: string[]) {
-    const candidates = await this.prisma.dispatchJobOrder.findMany({
-      where: { status: 'Pending', state: 'ACTIVE', ...(only && { bookingUuid: { in: only } }) },
-      select: { id: true, bookingUuid: true, serviceDate: true },
-    });
-    if (!candidates.length) return;
-    const ids = candidates.map((row) => row.bookingUuid);
-    const assignments = await this.prisma.dispatchAssignment.findMany({
-      where: { bookingUuid: { in: ids }, state: 'CONFIRMED', helperIds: { isEmpty: false }, dispatchTime: { not: null },
-        OR: [
-          { deliveryType: 'Subcon' },
-          { deliveryType: { not: null }, driverId: { not: null }, vehicleId: { not: null }, garage: { not: null } },
-        ] },
-      select: { bookingUuid: true, serviceDate: true },
-    });
-    const assignmentByBooking = new Map(assignments.map((row) => [row.bookingUuid, row]));
-    const eligible = await Promise.all(candidates.filter((row) => assignmentByBooking.has(row.bookingUuid)).map(async (row) => {
-      try {
-        const booking = await this.bookings.get(row.bookingUuid);
-        const assignment = assignmentByBooking.get(row.bookingUuid)!;
-        return booking.status === 'Assigned' && !booking.paymentHold && booking.date === assignment.serviceDate &&
-          booking.date === row.serviceDate ? row.bookingUuid : null;
-      } catch { return null; }
-    }));
-    const jobOrderIds = new Map(candidates.map((row) => [row.bookingUuid, row.id]));
-    await Promise.all(eligible.filter((id): id is string => Boolean(id)).map((bookingUuid) =>
-      this.prisma.dispatchJobOrder.updateMany({
-        where: { id: jobOrderIds.get(bookingUuid), status: 'Pending', state: 'ACTIVE' },
-        data: { status: 'Distributed', updatedAt: new Date() },
-      }),
-    ));
+    if (only && !only.length) return;
+    // The assignment confirmation and job-order status are written in one Dispatch transaction.
+    // This idempotent join repairs legacy/interrupted rows in one database operation, without
+    // loading every order or making a Booking service request per row. A cancellation/reschedule
+    // releases the assignment and supersedes the order in the same Dispatch event transaction.
+    if (typeof this.prisma.$executeRaw !== 'function') return;
+    if (only) {
+      await this.prisma.$executeRaw`
+        UPDATE dispatch_job_orders AS jo
+        SET status = 'Distributed', updated_at = NOW()
+        FROM dispatch_assignments AS da
+        WHERE jo.booking_uuid = da.booking_uuid
+          AND jo.booking_uuid = ANY(${only}::uuid[])
+          AND jo.status = 'Pending' AND jo.state = 'ACTIVE'
+          AND jo.service_date = da.service_date
+          AND da.state = 'CONFIRMED' AND cardinality(da.helper_ids) > 0 AND da.dispatch_time IS NOT NULL
+          AND (lower(da.delivery_type) = 'subcon' OR
+            (da.delivery_type IS NOT NULL AND da.driver_id IS NOT NULL AND da.vehicle_id IS NOT NULL AND da.garage IS NOT NULL))
+      `;
+      return;
+    }
+    await this.prisma.$executeRaw`
+      UPDATE dispatch_job_orders AS jo
+      SET status = 'Distributed', updated_at = NOW()
+      FROM dispatch_assignments AS da
+      WHERE jo.booking_uuid = da.booking_uuid
+        AND jo.status = 'Pending' AND jo.state = 'ACTIVE'
+        AND jo.service_date = da.service_date
+        AND da.state = 'CONFIRMED' AND cardinality(da.helper_ids) > 0 AND da.dispatch_time IS NOT NULL
+        AND (lower(da.delivery_type) = 'subcon' OR
+          (da.delivery_type IS NOT NULL AND da.driver_id IS NOT NULL AND da.vehicle_id IS NOT NULL AND da.garage IS NOT NULL))
+    `;
   }
 
   private async travelMinutes(from: string, to: string) {

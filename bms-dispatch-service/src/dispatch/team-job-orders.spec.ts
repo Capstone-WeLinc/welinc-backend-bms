@@ -33,10 +33,11 @@ describe('chargeLines', () => {
 });
 
 describe('teamStatus', () => {
-  it('maps job order and booking state to the app status', () => {
-    expect(teamStatus({ status: 'Pending' }, { status: 'Assigned' })).toBe('PENDING');
-    expect(teamStatus({ status: 'Distributed' }, { status: 'Assigned' })).toBe('ONGOING');
-    expect(teamStatus({ status: 'Distributed' }, { status: 'Completed' })).toBe('COMPLETED');
+  it('derives the app status from the Manila service date and booking completion', () => {
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    expect(teamStatus({ status: 'Distributed', serviceDate: '2099-12-01' }, { status: 'Assigned', date: '2099-12-01' })).toBe('PENDING');
+    expect(teamStatus({ status: 'Pending', serviceDate: today }, { status: 'Assigned', date: today })).toBe('ONGOING');
+    expect(teamStatus({ status: 'Distributed', serviceDate: today }, { status: 'Completed', date: today })).toBe('COMPLETED');
   });
 });
 
@@ -97,11 +98,11 @@ function setup(overrides: { fleetDown?: boolean } = {}) {
   const prisma: any = Object.fromEntries(Object.keys(tables).map((name) => [name, delegate(name)]));
   const booking = (id: string, extra: Row = {}) => ({
     id, bookingId: 'WL-' + id.slice(0, 4), bookingNo: 'BK-' + id.slice(0, 4), client: 'Dela Cruz', service: 'House Moving',
-    date: '2026-12-01', status: 'Assigned', version: 1, amount: '3000.00', preferredTime: '8:00 AM',
+    date: id === B2 ? '2099-12-03' : '2026-12-01', status: 'Assigned', version: 1, amount: '3000.00', preferredTime: '8:00 AM',
     pickupAddress: 'Pasig', deliveryAddress: 'Marikina', contact: '09171234567', hasInsurance: true, downpayment: '500.00',
     requestedPaymentMethod: 'GCash', ...extra,
   });
-  const bookings: any = { list: async () => [booking(B1), booking(B2, { date: '2026-12-03' }), booking(B3), booking(B4, { status: 'Cancelled' }), booking(B5), booking(B6)] };
+  const bookings: any = { list: async () => [booking(B1), booking(B2, { date: '2099-12-03' }), booking(B3), booking(B4, { status: 'Cancelled' }), booking(B5), booking(B6)] };
   const down = async () => { throw new Error('down'); };
   const fleet: any = overrides.fleetDown ? { drivers: down, helpers: down, vehicles: down } : {
     drivers: async () => [{ id: DRIVER, fullName: 'Ramon Cruz' }],
