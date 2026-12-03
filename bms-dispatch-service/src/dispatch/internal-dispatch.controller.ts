@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Controller, Get, Headers, Param, Post, Body, Query, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Headers, Param, Post, Body, Query, UnauthorizedException } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma.service';
 import { DispatchService } from './dispatch.service';
