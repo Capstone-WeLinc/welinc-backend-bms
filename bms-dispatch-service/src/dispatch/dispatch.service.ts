@@ -80,6 +80,42 @@ export class DispatchService {
 
   constructor(private readonly prisma: PrismaService, private readonly bookings: BookingClient, private readonly fleet: FleetService) {}
 
+  /** Repair legacy/interrupted Pending rows from their authoritative assignment without resending notices. */
+  private async catchUpDistributions(only?: string[]) {
+    if (only && !only.length) return;
+    // The assignment confirmation and job-order status are written in one Dispatch transaction.
+    // This idempotent join repairs legacy/interrupted rows in one database operation, without
+    // loading every order or making a Booking service request per row. A cancellation/reschedule
+    // releases the assignment and supersedes the order in the same Dispatch event transaction.
+    if (typeof this.prisma.$executeRaw !== 'function') return;
+    if (only) {
+      await this.prisma.$executeRaw`
+        UPDATE dispatch_job_orders AS jo
+        SET status = 'Distributed', updated_at = NOW()
+        FROM dispatch_assignments AS da
+        WHERE jo.booking_uuid = da.booking_uuid
+          AND jo.booking_uuid = ANY(${only}::uuid[])
+          AND jo.status = 'Pending' AND jo.state = 'ACTIVE'
+          AND jo.service_date = da.service_date
+          AND da.state = 'CONFIRMED' AND cardinality(da.helper_ids) > 0 AND da.dispatch_time IS NOT NULL
+          AND (lower(da.delivery_type) = 'subcon' OR
+            (da.delivery_type IS NOT NULL AND da.driver_id IS NOT NULL AND da.vehicle_id IS NOT NULL AND da.garage IS NOT NULL))
+      `;
+      return;
+    }
+    await this.prisma.$executeRaw`
+      UPDATE dispatch_job_orders AS jo
+      SET status = 'Distributed', updated_at = NOW()
+      FROM dispatch_assignments AS da
+      WHERE jo.booking_uuid = da.booking_uuid
+        AND jo.status = 'Pending' AND jo.state = 'ACTIVE'
+        AND jo.service_date = da.service_date
+        AND da.state = 'CONFIRMED' AND cardinality(da.helper_ids) > 0 AND da.dispatch_time IS NOT NULL
+        AND (lower(da.delivery_type) = 'subcon' OR
+          (da.delivery_type IS NOT NULL AND da.driver_id IS NOT NULL AND da.vehicle_id IS NOT NULL AND da.garage IS NOT NULL))
+    `;
+  }
+
   private async travelMinutes(from: string, to: string) {
     const key = `${from}|${to}`;
     const cached = this.travelCache.get(key);
@@ -175,6 +211,7 @@ export class DispatchService {
    * is For Plotting or Rescheduled; one marked Assigned has its confirmed assignment.
    */
   async schedulingDashboard() {
+    await this.catchUpDistributions();
     const today = manilaToday();
     const lastUpcoming = addDateDays(today, DASHBOARD_UPCOMING_DAYS);
     const [todays, toPlot, vehicles, drivers, helpers] = await Promise.all([
@@ -279,8 +316,10 @@ export class DispatchService {
 
   /** `only` limits the answer to those bookings (spec bms/0033), so a caller never gets the whole history. */
   async postServiceReadyBookingUuids(only?: string[]) {
+    const today = manilaToday();
+    await this.catchUpDistributions(only);
     const distributedOrders = await this.prisma.dispatchJobOrder.findMany({
-      where: { status: 'Distributed', state: 'ACTIVE', truck: { not: null }, team: { not: null }, ...(only && { bookingUuid: { in: only } }) },
+      where: { status: 'Distributed', state: 'ACTIVE', serviceDate: { lte: today }, truck: { not: null }, team: { not: null }, ...(only && { bookingUuid: { in: only } }) },
       select: { bookingUuid: true },
     });
     if (!distributedOrders.length) return [];
@@ -301,7 +340,6 @@ export class DispatchService {
   private async releaseAssignment(id: string) {
     let current = await this.prisma.dispatchAssignment.findUniqueOrThrow({ where: { id } });
     const order = await this.prisma.dispatchJobOrder.findUnique({ where: { bookingUuid: id } });
-    if (order?.status === 'Distributed') throw new ConflictException('Distributed work requires operator review before reassignment');
     if (current.state === 'CONFIRMED') {
       const booking = await this.bookings.get(id);
       if (booking.status !== 'Assigned' || booking.paymentHold) throw new ConflictException('Booking work or payment prevents reassignment');
@@ -533,11 +571,11 @@ export class DispatchService {
             jobOrderNo: `JO-${new Date().getFullYear()}-${String(value).padStart(4, '0')}`,
             client: booking.client, serviceDate: booking.date, truck: jobOrderTruck,
             team: jobOrderTeam,
-            status: 'Pending', state: 'ACTIVE',
+            status: 'Distributed', state: 'ACTIVE',
             generatedAt: new Date(), createdAt: new Date(), updatedAt: new Date(),
           },
           update: { client: booking.client, serviceDate: booking.date, truck: jobOrderTruck,
-            team: jobOrderTeam, status: 'Pending', state: 'ACTIVE', updatedAt: new Date() },
+            team: jobOrderTeam, status: 'Distributed', state: 'ACTIVE', updatedAt: new Date() },
         });
         const crew = await crewAccounts(tx, current.driverId, current.helperIds);
         const previous = previousCrew ? await crewAccounts(tx, previousCrew.driverId, previousCrew.helperIds) : null;
@@ -568,6 +606,7 @@ export class DispatchService {
    * `withBookings` also lists each one's booking, for the report's Services and Vehicle filters.
    */
   async issuedJobOrders(from?: string, to?: string, withBookings = false) {
+    await this.catchUpDistributions();
     const range = dayRange(from, to);
     const start = new Date(`${range.from}T00:00:00+08:00`);
     const end = new Date(`${addDateDays(range.to, 1)}T00:00:00+08:00`);
@@ -633,6 +672,7 @@ export class DispatchService {
   }
 
   async legacyJobOrders() {
+    await this.catchUpDistributions();
     const items = await this.jobOrders();
     if (!items.length) return [];
     const completeAssignments = await this.prisma.dispatchAssignment.findMany({
@@ -667,6 +707,7 @@ export class DispatchService {
    * (or id), the client or the booking number, as typed, ignoring case.
    */
   async jobOrderPage(query: { search: string; status: 'All' | 'Pending' | 'Distributed'; page: number; pageSize: number | 'all' }) {
+    await this.catchUpDistributions();
     const listed = await this.prisma.$queryRaw<Array<{ id: string; jobOrderNo: string; bookingUuid: string; bookingIdAlias: string; client: string; status: string }>>`
       SELECT jo.id::text AS id, jo.job_order_no AS "jobOrderNo", jo.booking_uuid::text AS "bookingUuid", jo.booking_id_alias AS "bookingIdAlias",
         jo.client, jo.status
@@ -728,34 +769,6 @@ export class DispatchService {
     const item = await this.prisma.dispatchJobOrder.findUnique({ where: { bookingUuid: booking.id } });
     if (!item) throw new ConflictException('Assignment confirmation is still pending');
     return this.formatJobOrder(item);
-  }
-
-  async updateJobOrder(id: string, body: { status?: string }) {
-    requireUuid(id);
-    if (body.status !== 'Distributed') throw new BadRequestException('Only distribution is supported; payment is owned by Completion');
-    const item = await this.jobOrder(id);
-    const booking = await this.bookings.get(item.bookingUuid);
-    if (booking.status !== 'Assigned') throw new ConflictException('Only an assigned booking can be distributed');
-    const assignment = await this.prisma.dispatchAssignment.findUnique({ where: { bookingUuid: item.bookingUuid } });
-    if (assignment?.state !== 'CONFIRMED' || !hasRequiredCrew(assignment)) {
-      throw new ConflictException('A driver and at least one helper must be assigned before a job order can be distributed');
-    }
-    const alreadyDistributed = item.status === 'Distributed';
-    // Distribution is a web status for the office; the team was already told when assigned (spec bms/0023).
-    const updated = await this.prisma.dispatchJobOrder.update({ where: { id }, data: { status: 'Distributed', updatedAt: new Date() } });
-    if (!alreadyDistributed) {
-      const key = process.env.BMS_INTERNAL_SERVICE_KEY;
-      const root = process.env.BOOKING_API_URL || 'http://127.0.0.1:3021';
-      if (key && key.length >= 32) {
-        try {
-          await fetch(new URL(`/internal/booking/${item.bookingUuid}/tracking-update`, root), {
-            method: 'POST', headers: { 'content-type': 'application/json', 'x-bms-service-key': key },
-            body: JSON.stringify({ update: 'In Transit' }), signal: AbortSignal.timeout(5000),
-          });
-        } catch { /* The tracking page still reads the current dispatch status when the customer opens it. */ }
-      }
-    }
-    return this.formatJobOrder(updated);
   }
 
   async jobOrder(id: string) {
