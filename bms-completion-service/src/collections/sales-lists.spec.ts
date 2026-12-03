@@ -43,9 +43,14 @@ function setup(raw: unknown[][] = []) {
     collection(C3, '2026-11-20', '99.00', 'BDO', 'Inhouse', 'PENDING'),
   ];
   const refunds = [{ id: R1, collectionId: C1, amount: '100.00', reason: 'Damaged', businessDate: '2026-11-20', projectionState: 'SYNCED', refundedAt: new Date('2026-11-20T05:00:00Z') }];
+  const submittedRows = [
+    { date: '2026-11-20', type: 'Inhouse', totalDailySales: '900.00', cashPayment: '900.00', bdoPayment: '0.00', gcashPayment: '0.00', xenditPayment: '0.00' },
+    { date: '2026-11-20', type: 'Subcon', totalDailySales: '250.50', cashPayment: '0.00', bdoPayment: '0.00', gcashPayment: '250.50', xenditPayment: '0.00' },
+  ];
   const prisma: any = {
     collection: table(collections), refund: table(refunds),
-    workOutcome: table([]), dailySalesTransaction: table([]),
+    workOutcome: table([]), dailySalesTransaction: table([]), dailySubmission: table([]),
+    dailySalesReport: { findMany: jest.fn(async () => [{ date: '2026-11-20', version: 1, items: submittedRows }]) },
     $queryRaw: jest.fn(async () => raw.shift() ?? []),
   };
   return { service: new CollectionsService(prisma, {} as any, {} as any), prisma };
@@ -103,11 +108,12 @@ describe('Daily Sales by page', () => {
 
 describe('Daily Sales by year', () => {
   it('gives all twelve months and the year total in pesos', async () => {
-    const { service } = setup([[
-      { month: '11', in_house: 2, subcontract: 1, cash: 90000n, bdo: 0n, gcash: 25050n, xendit: 0n, total: 115050n },
-      { month: '02', in_house: 1, subcontract: 0, cash: 0n, bdo: 1n, gcash: 0n, xendit: 0n, total: 1n },
-    ]]);
+    const { service, prisma } = setup();
     const year = await service.salesYear('2026');
+    expect(prisma.dailySalesReport.findMany).toHaveBeenCalledWith({
+      where: { date: { gte: '2026-01-01', lte: '2026-12-31' } },
+      orderBy: [{ date: 'desc' }, { version: 'desc' }],
+    });
     expect(year.months).toHaveLength(12);
     expect(year.months[0]).toEqual({ month: '01', inHouse: 0, subcontract: 0, cash: 0, bdo: 0, gcash: 0, xendit: 0, totalSales: 0 });
     expect(year.months[10]).toEqual({ month: '11', inHouse: 1, subcontract: 1, cash: 900, bdo: 0, gcash: 250.5, xendit: 0, totalSales: 1150.5 });
