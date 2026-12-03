@@ -123,7 +123,6 @@ export class InternalDispatchController {
     return this.prisma.$transaction(async (tx) => {
       await tx.approvalEventReceipt.create({ data: { eventId } });
       const order = await tx.dispatchJobOrder.findUnique({ where: { bookingUuid } });
-      if (order?.status === 'Distributed') throw new ConflictException('A distributed trip cannot be changed');
       if (type === 'edit' && body.needsUpdate === true) {
         await tx.dispatchJobOrder.updateMany({ where: { bookingUuid }, data: { needsUpdate: true, updatedAt: new Date() } });
       }

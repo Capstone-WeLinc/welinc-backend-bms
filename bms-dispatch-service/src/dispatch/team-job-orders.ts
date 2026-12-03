@@ -77,9 +77,14 @@ export function chargeLines(booking: Pick<BookingRecord, 'service' | 'amount' | 
   return [{ label: service, amount: Math.round((total - addOnTotal) * 100) / 100 }, ...addOns];
 }
 
-export function teamStatus(order: Pick<DispatchJobOrder, 'status'>, booking: Pick<BookingRecord, 'status'>): TeamJobOrder['status'] {
+export function teamStatus(
+  order: Partial<Pick<DispatchJobOrder, 'status' | 'serviceDate'>>,
+  booking: Pick<BookingRecord, 'status'> & Partial<Pick<BookingRecord, 'date'>>,
+): TeamJobOrder['status'] {
   if (/^completed$/i.test(text(booking.status))) return 'COMPLETED';
-  return order.status === 'Distributed' ? 'ONGOING' : 'PENDING';
+  const serviceDate = text(booking.date || order.serviceDate).slice(0, 10);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  return serviceDate && serviceDate <= today ? 'ONGOING' : 'PENDING';
 }
 
 /** One job order card. `submitted` is filled by the app from Completion; dispatch doesn't know it. */

@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { BmsRoles, DispatchAuthGuard } from '../dispatch-auth.guard';
 import { DispatchService } from './dispatch.service';
@@ -22,8 +22,6 @@ export class JobOrderController {
   @Get('page') page(@Query() query: Record<string, string | undefined>) { return this.dispatch.jobOrderPage(jobOrderPageQuery(query)); }
   @Get(':id') get(@Param('id') id: string) { return this.dispatch.legacyJobOrder(id); }
   @Post() create(@Body() body: { bookingId: string }) { return this.dispatch.generateJobOrder(body.bookingId); }
-  @Put(':id') update(@Param('id') id: string, @Body() body: { status?: string }) { return this.dispatch.updateJobOrder(id, body); }
-  @Put(':id/distribute') distribute(@Param('id') id: string) { return this.dispatch.updateJobOrder(id, { status: 'Distributed' }); }
 }
 
 /** Reads and checks GET /job-order/page's query (spec bms/0042). */

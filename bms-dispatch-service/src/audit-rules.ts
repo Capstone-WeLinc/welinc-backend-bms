@@ -26,7 +26,6 @@ export const AUDIT_RULES: AuditRule[] = [
   { method: 'POST', pattern: new RegExp(`^/dispatch/assignments/${ID}/retry$`), label: (ctx) => withRef('Retried truck assignment', bookingRef(ctx)) },
   { method: 'POST', pattern: new RegExp(`^/dispatch/assignments/${ID}/release$`), label: (ctx) => withRef('Released assignment for review', bookingRef(ctx)) },
   { method: 'POST', pattern: /^\/job-order$/, label: (ctx) => withRef('Created job order', bookingRef(ctx)) },
-  { method: 'PUT', pattern: new RegExp(`^/job-order/${ID}/distribute$`), label: (ctx) => withRef('Distributed job order', bookingRef(ctx)) },
   {
     method: 'PUT', pattern: new RegExp(`^/job-order/${ID}$`), label: (ctx) =>
       withRef(ctx.body.status === 'Distributed' ? 'Distributed job order' : 'Updated job order', bookingRef(ctx)),
