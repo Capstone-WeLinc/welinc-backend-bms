@@ -147,6 +147,19 @@ export class BookingService {
     return booking;
   }
 
+  /** Internal Flow A synchronization; never sends customer notices or invokes booking workflows. */
+  async markNeedsReschedule(ids: unknown) {
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && uuid(id))) {
+      throw new BadRequestException('ids must be up to 1000 booking UUIDs');
+    }
+    if (!ids.length) return { updated: 0 };
+    const result = await this.prisma.booking.updateMany({
+      where: { id: { in: [...new Set(ids as string[])] }, status: { in: ['Assigned', 'Confirmed', 'Scheduled'] } },
+      data: { status: 'Needs Reschedule', version: { increment: 1 } },
+    });
+    return { updated: result.count };
+  }
+
   private async createRecord(tx: Prisma.TransactionClient, input: CreateBookingDto, status: string) {
     const now = new Date();
     return tx.booking.create({ data: {
@@ -218,7 +231,7 @@ export class BookingService {
 
   async updateDetails(id: string, input: Record<string, unknown>, actor: string) {
     const existing = await this.get(id);
-    if (!['For Verification', 'For Plotting', 'Rescheduled', 'Assigned'].includes(existing.status)) {
+    if (!['For Verification', 'For Plotting', 'Rescheduled', 'Assigned', 'Needs Reschedule'].includes(existing.status)) {
       throw new ConflictException('This booking cannot be changed in its current status');
     }
     const raw = input.changes && typeof input.changes === 'object' && !Array.isArray(input.changes) ? input.changes as Record<string, unknown> : {};

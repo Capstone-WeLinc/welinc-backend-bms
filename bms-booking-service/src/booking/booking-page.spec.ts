@@ -16,6 +16,7 @@ function fakePrisma(total: number, ids: string[]) {
       groupBy: jest.fn(async () => [
         { status: 'For Plotting', _count: { _all: 4 } }, { status: 'Discrepancy', _count: { _all: 1 } }, { status: 'For Correction', _count: { _all: 2 } },
         { status: 'Assigned', _count: { _all: 3 } }, { status: 'Confirmed', _count: { _all: 1 } }, { status: 'Scheduled', _count: { _all: 1 } },
+        { status: 'Needs Reschedule', _count: { _all: 2 } },
         { status: 'Completed', _count: { _all: 9 } }, { status: 'Cancelled', _count: { _all: 2 } },
       ]),
       // Returned out of order: the page keeps the newest-first order of the ids
@@ -30,7 +31,7 @@ describe('bookings list, one page at a time', () => {
   it('counts every booking by its displayed status, whatever the filters', async () => {
     const { prisma } = fakePrisma(0, []);
     const answer = await bookingPage(prisma as never, query({ status: 'Cancelled', search: 'zzz' }));
-    expect(answer.counts).toEqual({ forPlotting: 7, assigned: 5, forVerification: 0, rescheduled: 0, completed: 9, cancelled: 2 });
+    expect(answer.counts).toEqual({ forPlotting: 7, assigned: 5, forVerification: 0, needsReschedule: 2, rescheduled: 0, completed: 9, cancelled: 2 });
   });
 
   it('filters by the displayed status, the search as typed (any case) and the booking date', async () => {

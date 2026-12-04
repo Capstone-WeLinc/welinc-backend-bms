@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma.service';
 import { FLEET_PROVIDER, type FleetProvider, type FleetVehicleSnapshot } from '../../fleet/fleet-provider';
 import { queueNotifications } from '../../notifications/notification-outbox';
+import { BookingClient } from '../../booking-client.service';
 import type { FleetChangeDto, VehicleAvailabilityDto } from './vmms-events.dto';
 
 const RECONCILIATION_LOCK = 520052;
@@ -71,6 +72,7 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly prisma: PrismaService,
     @Inject(FLEET_PROVIDER) private readonly fleet: FleetProvider,
+    private readonly bookings: BookingClient,
   ) {}
 
   onModuleInit() {
@@ -130,6 +132,8 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
   async reconcileFleet(source: 'startup' | 'poll' | 'daily') {
     const now = new Date();
     const today = manilaToday(now);
+    // Previously recorded impacts can still be synchronized when the VMMS fleet read is down.
+    await this.syncAffectedBookingStatuses();
     let snapshot: FleetVehicleSnapshot[];
     try {
       snapshot = await this.fleet.freshFleetSnapshot();
@@ -139,7 +143,7 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
     }
 
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      const result = await this.prisma.$transaction(async (tx) => {
         if (!(await this.acquireLock(tx))) return { skipped: true, correctedVehicleCount: 0 };
 
         const snapshotById = new Map(snapshot.map((vehicle) => [vehicle.id, vehicle]));
@@ -222,6 +226,8 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
         });
         return { skipped: false, correctedVehicleCount: changedVehicles.size };
       }, { timeout: 15_000 });
+      if (!result.skipped) await this.syncAffectedBookingStatuses();
+      return result;
     } catch (error) {
       await this.recordFailure(error, now);
       throw error;
@@ -230,6 +236,24 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
 
   async reconciliationState() {
     return this.prisma.vmmsReconciliationState.findUnique({ where: { id: STATE_ID } });
+  }
+
+  /** Called after the impact transaction commits; Booking owns its database and status. */
+  async syncAffectedBookingStatuses() {
+    try {
+      const impacts = await this.prisma.vmmsWorkImpact.findMany({ select: { bookingUuid: true } });
+      const bookingUuids = [...new Set(impacts.map((impact) => impact.bookingUuid))];
+      if (!bookingUuids.length) return;
+      await this.prisma.$transaction(async (tx) => {
+        await tx.dispatchJobOrder.updateMany({
+          where: { bookingUuid: { in: bookingUuids }, status: { not: 'Pending' } },
+          data: { status: 'Pending' },
+        });
+      });
+      await this.bookings.markNeedsReschedule(bookingUuids);
+    } catch (error) {
+      this.logger.error(`Could not sync Flow A booking statuses: ${error instanceof Error ? error.message : 'unknown error'}`);
+    }
   }
 
   private async runScheduledCatchUp() {
@@ -327,6 +351,10 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
 
     const existingByBooking = new Map(existingImpacts.map((impact) => [impact.bookingUuid, impact]));
     for (const impact of desired.values()) {
+      await tx.dispatchJobOrder.updateMany({
+        where: { bookingUuid: impact.bookingUuid, status: { not: 'Pending' } },
+        data: { status: 'Pending' },
+      });
       const existing = existingByBooking.get(impact.bookingUuid);
       if (existing) {
         await tx.vmmsWorkImpact.update({

@@ -10,8 +10,8 @@ describe('searching open bookings', () => {
 
   it('lists open statuses without dates, newest first when asked', async () => {
     const { prisma, findMany } = setup();
-    await searchBookings(prisma, { statuses: ['For Plotting', 'Rescheduled', 'Assigned'], newestFirst: true });
-    expect(findMany).toHaveBeenCalledWith({ where: { status: { in: ['For Plotting', 'Rescheduled', 'Assigned'] } }, orderBy: { createdAt: 'desc' } });
+    await searchBookings(prisma, { statuses: ['For Plotting', 'Rescheduled', 'Assigned', 'Needs Reschedule'], newestFirst: true });
+    expect(findMany).toHaveBeenCalledWith({ where: { status: { in: ['For Plotting', 'Rescheduled', 'Assigned', 'Needs Reschedule'] } }, orderBy: { createdAt: 'desc' } });
   });
 
   it('keeps the date range and date order as before', async () => {

@@ -59,7 +59,7 @@ describe('scheduling dashboard', () => {
     // 6 and 7 (day 7 included) are ahead; 8 is assigned
     expect(answer.unassigned.nextDays).toBe(2);
     expect(asked).toEqual([
-      { statuses: ['For Plotting', 'Rescheduled', 'Assigned'], dateFrom: today, dateTo: today },
+      { statuses: ['For Plotting', 'Rescheduled', 'Assigned', 'Needs Reschedule'], dateFrom: today, dateTo: today },
       { statuses: ['For Plotting', 'Rescheduled'], dateTo: shift(7) },
     ]);
     expect(bookingClient.list).not.toHaveBeenCalled();

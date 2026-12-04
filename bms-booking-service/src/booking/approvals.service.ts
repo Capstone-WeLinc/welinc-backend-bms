@@ -23,7 +23,7 @@ type QueueItem = {
 // Only these booking changes still need Admin approval. Older create, edit, and
 // assignment rows stay in the database as history but are no longer surfaced.
 const APPROVAL_CHANGE_TYPES: string[] = ['reschedule', 'cancel'];
-const ACTIVE_CHANGE_STATUSES = new Set(['For Verification', 'For Plotting', 'Rescheduled', 'Assigned']);
+const ACTIVE_CHANGE_STATUSES = new Set(['For Verification', 'For Plotting', 'Rescheduled', 'Assigned', 'Needs Reschedule']);
 
 function jsonObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};

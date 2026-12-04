@@ -10,9 +10,9 @@ import type { PrismaService } from '../prisma.service';
  * - The search matches the booking number or the client, ignoring case, as typed (not trimmed).
  * - The dates compare the booking date's first 10 characters (every booking date is YYYY-MM-DD).
  * - Newest booking first, as GET /booking.
- * - The six counts are over every booking, whatever the filters.
+ * - The status counts are over every booking, whatever the filters.
  */
-export const BOOKING_STATUS_FILTERS = ['All', 'For Plotting', 'For Verification', 'Assigned', 'Rescheduled', 'Completed', 'Cancelled'] as const;
+export const BOOKING_STATUS_FILTERS = ['All', 'For Plotting', 'For Verification', 'Assigned', 'Needs Reschedule', 'Rescheduled', 'Completed', 'Cancelled'] as const;
 export type BookingStatusFilter = (typeof BOOKING_STATUS_FILTERS)[number];
 
 /** The raw statuses each displayed status stands for. */
@@ -20,6 +20,7 @@ const RAW_STATUSES: Record<Exclude<BookingStatusFilter, 'All'>, string[]> = {
   'For Plotting': ['For Plotting', 'Discrepancy', 'For Correction'],
   'For Verification': ['For Verification'],
   Assigned: ['Assigned', 'Confirmed', 'Scheduled'],
+  'Needs Reschedule': ['Needs Reschedule'],
   Rescheduled: ['Rescheduled'],
   Completed: ['Completed'],
   Cancelled: ['Cancelled'],
@@ -87,6 +88,7 @@ export async function bookingPage(prisma: PrismaService, query: BookingPageQuery
     pageSize: query.pageSize,
     counts: {
       forPlotting: count('For Plotting'), assigned: count('Assigned'), forVerification: count('For Verification'),
+      needsReschedule: count('Needs Reschedule'),
       rescheduled: count('Rescheduled'), completed: count('Completed'), cancelled: count('Cancelled'),
     },
   };

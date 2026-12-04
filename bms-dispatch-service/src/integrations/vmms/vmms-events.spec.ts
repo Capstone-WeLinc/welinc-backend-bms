@@ -62,6 +62,7 @@ function setup() {
   const flowA = {
     applyAvailability: jest.fn(async () => undefined),
     applyFleetChange: jest.fn(async () => undefined),
+    syncAffectedBookingStatuses: jest.fn(async () => undefined),
   };
   const service = new VmmsEventsService(prisma as never, fleet as never, flowA as never);
   return { prisma, fleet, flowA, service };

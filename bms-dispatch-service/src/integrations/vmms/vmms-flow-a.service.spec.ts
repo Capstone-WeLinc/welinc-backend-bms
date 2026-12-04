@@ -24,6 +24,7 @@ function harness(input: {
   lifecycles?: Array<{ vehicleId: string; changeType: string; occurredAt: Date }>;
   profiles?: Array<{ vehicleId: string; expectedBackAt: Date | null }>;
   impacts?: Array<Record<string, unknown> & { bookingUuid: string }>;
+  jobOrders?: Array<{ bookingUuid: string; status: string }>;
   snapshot?: Array<{ id: string; plateNumber: string; status: 'AVAILABLE' | 'UNDER_REPAIR' | 'UNDER_MAINTENANCE'; availabilityVersion: number; updatedAt: string }>;
 } = {}) {
   const assignments = input.assignments ?? [];
@@ -31,6 +32,7 @@ function harness(input: {
   const lifecycles = new Map((input.lifecycles ?? []).map((row) => [row.vehicleId, row]));
   const impacts = new Map((input.impacts ?? []).map((row) => [row.bookingUuid, row]));
   const notices: unknown[] = [];
+  const jobOrders = new Map((input.jobOrders ?? []).map((row) => [row.bookingUuid, row]));
   const state = new Map<string, Record<string, unknown>>();
   const tx = {
     $queryRaw: jest.fn(async () => [{ locked: true }]),
@@ -44,6 +46,19 @@ function harness(input: {
     }),
     dispatchAssignment: {
       findMany: jest.fn(async () => assignments),
+    },
+    dispatchJobOrder: {
+      updateMany: jest.fn(async ({ where, data }: { where: { bookingUuid: string | { in: string[] }; status: { not: string } }; data: { status: string } }) => {
+        const bookingIds = typeof where.bookingUuid === 'string' ? [where.bookingUuid] : where.bookingUuid.in;
+        let count = 0;
+        for (const bookingId of bookingIds) {
+          const row = jobOrders.get(bookingId);
+          if (!row || row.status === where.status.not) continue;
+          row.status = data.status;
+          count += 1;
+        }
+        return { count };
+      }),
     },
     vehicleDispatchProfile: {
       findMany: jest.fn(async ({ where }: { where: { vehicleId: { in: string[] } } }) =>
@@ -108,16 +123,18 @@ function harness(input: {
       findUnique: jest.fn(async ({ where }: { where: { id: string } }) => state.get(where.id) ?? null),
     },
   };
+  const bookingSync = { markNeedsReschedule: jest.fn(async (_ids: string[]) => undefined) };
   const prisma = {
     $transaction: jest.fn(async (work: (client: typeof tx) => Promise<unknown>) => work(tx)),
     vmmsReconciliationState: {
       upsert: tx.vmmsReconciliationState.upsert,
       findUnique: tx.vmmsReconciliationState.findUnique,
     },
+    vmmsWorkImpact: { findMany: jest.fn(async () => [...impacts.values()].map(({ bookingUuid }) => ({ bookingUuid }))) },
   };
   const fleet = { freshFleetSnapshot: jest.fn(async () => input.snapshot ?? []) };
-  const service = new VmmsFlowAService(prisma as never, fleet as never);
-  return { service, tx, fleet, statuses, lifecycles, impacts, notices, state };
+  const service = new VmmsFlowAService(prisma as never, fleet as never, bookingSync as never);
+  return { service, tx, fleet, statuses, lifecycles, impacts, notices, state, bookingSync, jobOrders };
 }
 
 const uuid = () => randomUUID();
@@ -194,6 +211,28 @@ describe('VMMS Flow A reconciliation', () => {
     expect(h.impacts.size).toBe(0);
     expect(h.notices).toHaveLength(0);
     expect(h.statuses.get(availableTruck)?.status).toBe('AVAILABLE');
+  });
+
+  it('persists affected Job Orders as Pending and syncs only active affected bookings', async () => {
+    const affected = uuid();
+    const unaffected = uuid();
+    const h = harness({
+      assignments: [
+        { bookingUuid: affected, vehicleId: repairTruck, serviceDate: addDays(today, 1) },
+        { bookingUuid: unaffected, vehicleId: availableTruck, serviceDate: addDays(today, 1) },
+      ],
+      jobOrders: [{ bookingUuid: affected, status: 'Distributed' }, { bookingUuid: unaffected, status: 'Distributed' }],
+      snapshot: [
+        { id: repairTruck, plateNumber: 'REPAIR-1', status: 'UNDER_REPAIR', availabilityVersion: 2, updatedAt },
+        { id: availableTruck, plateNumber: 'READY-1', status: 'AVAILABLE', availabilityVersion: 1, updatedAt },
+      ],
+    });
+
+    await h.service.reconcileFleet('poll');
+
+    expect(h.jobOrders.get(affected)?.status).toBe('Pending');
+    expect(h.jobOrders.get(unaffected)?.status).toBe('Distributed');
+    expect(h.bookingSync.markNeedsReschedule).toHaveBeenCalledWith([affected]);
   });
 
   it('does not let a lower-version A1 snapshot overwrite a newer A2 status', async () => {
@@ -287,10 +326,19 @@ describe('VMMS Flow A reconciliation', () => {
     },
   );
 
-  it('leaves statuses, impacts and notifications unchanged when the fresh A1 read fails', async () => {
+  it('syncs recorded impact statuses but does not change impact detection when the fresh A1 read fails', async () => {
     const bookingUuid = uuid();
     const h = harness({
-      assignments: [{ bookingUuid, vehicleId: repairTruck, serviceDate: addDays(today, 1) }],
+      jobOrders: [{ bookingUuid, status: 'Distributed' }],
+      impacts: [{
+        bookingUuid,
+        vehicleId: repairTruck,
+        plateNumber: 'REPAIR-1',
+        cause: 'UNDER_REPAIR',
+        serviceDate: addDays(today, 1),
+        windowEnd: addDays(today, 6),
+        reason: 'Truck REPAIR-1 is under repair in VMMS.',
+      }],
       snapshot: [],
     });
     h.fleet.freshFleetSnapshot.mockRejectedValue(new Error('VMMS offline'));
@@ -298,8 +346,10 @@ describe('VMMS Flow A reconciliation', () => {
     await expect(h.service.reconcileFleet('poll')).rejects.toThrow('VMMS offline');
 
     expect(h.statuses.size).toBe(0);
-    expect(h.impacts.size).toBe(0);
+    expect(h.impacts.size).toBe(1);
     expect(h.notices).toHaveLength(0);
+    expect(h.jobOrders.get(bookingUuid)?.status).toBe('Pending');
+    expect(h.bookingSync.markNeedsReschedule).toHaveBeenCalledWith([bookingUuid]);
     expect(h.state.get('fleet')).toMatchObject({ lastError: 'VMMS offline' });
   });
 

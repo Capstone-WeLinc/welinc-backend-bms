@@ -55,6 +55,12 @@ export class BookingClient {
     const answers = await Promise.all(batches.map((batch) => this.request<BookingRecord[]>('/internal/booking/by-ids', 'POST', { ids: batch })));
     return answers.flat();
   }
+  async markNeedsReschedule(ids: string[]) {
+    const unique = [...new Set(ids)];
+    for (let start = 0; start < unique.length; start += 500) {
+      await this.request<{ updated: number }>('/internal/booking/needs-reschedule', 'POST', { ids: unique.slice(start, start + 500) });
+    }
+  }
   /** Spec bms/0042: booking number, client, date and status of many bookings (newest first), 500 at a time. */
   async summaries(ids: string[]): Promise<BookingSummary[]> {
     const unique = [...new Set(ids)];

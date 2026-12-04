@@ -36,6 +36,13 @@ export class InternalBookingController {
     return this.bookings.search(body);
   }
 
+  /** Flow A changes only currently assigned bookings; retries leave other statuses untouched. */
+  @Post('needs-reschedule')
+  needsReschedule(@Body() body: { ids?: unknown }, @Headers('x-bms-service-key') key: string) {
+    authenticate(key);
+    return this.bookings.markNeedsReschedule(body?.ids);
+  }
+
   @Post('route')
   async route(@Body() body: { pickupAddress?: string; deliveryAddress?: string }, @Headers('x-bms-service-key') key: string) {
     authenticate(key);
