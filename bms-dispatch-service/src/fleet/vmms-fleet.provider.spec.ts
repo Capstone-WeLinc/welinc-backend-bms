@@ -93,6 +93,18 @@ describe("VMMS fleet consumer", () => {
     await expect(fleet.vehicles()).resolves.toMatchObject([{ status: "UNDER_REPAIR" }]);
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
+  it("accepts the initial availability version zero in a fresh A1 snapshot", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      vehicles: [{ ...vehicle, availabilityVersion: 0 }],
+    }), { status: 200 }));
+    await expect(fleet.freshFleetSnapshot()).resolves.toEqual([{
+      id: "v1",
+      plateNumber: "ABC-123",
+      status: "AVAILABLE",
+      availabilityVersion: 0,
+      updatedAt: vehicle.updatedAt,
+    }]);
+  });
   it.each([
     ["VEHICLE_DEACTIVATED", "Vehicle was deactivated in VMMS"],
     ["VEHICLE_DELETED", "Vehicle was deleted from VMMS"],
