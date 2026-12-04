@@ -18,6 +18,7 @@ const REPORTED_ADD_ON_PAYMENT: Record<string, string> = { ...REPORTED_PAYMENT, C
 type TeamSubmission = {
   baseVersion: string | null; submittedAt: Date | null;
   reportedPaymentMethod: string | null; reportedAddOnPayment: string | null;
+  reportedOdometerKm: number | null;
 };
 
 /**
@@ -52,7 +53,7 @@ function bookingMethod(value?: string | null) {
 /** Spec bms/0038: GET /post-service/page. */
 export interface PostServicePageQuery {
   rules: 'admin' | 'cs';
-  tab?: 'All' | 'Pending Review' | 'Completed' | 'Issue Reported';
+  tab?: 'All' | 'Pending Review' | 'Returned' | 'Completed' | 'Issue Reported';
   search?: string;
   dateFrom?: string;
   dateTo?: string;
@@ -133,7 +134,7 @@ export class WorkService {
       remainingBalance: due === null ? null : Math.max(0, due - settled) / 100, paymentMethod: collections.at(-1)?.method ?? null,
       requestedPaymentMethod: booking.requestedPaymentMethod ?? null,
       protectiveMaterials: booking.protectiveMaterials,
-      postServiceStatus: outcome ? postServiceStatusOf(outcome) : 'Pending Review',
+      postServiceStatus: outcome ? postServiceStatusOf({ ...outcome, returned: !!outcome.returnedAt }) : 'Pending Review',
       finalized: outcome?.finalized ?? false,
       arrivalTime: outcome?.arrivalTime ?? null, additionalMaterials: outcome?.additionalMaterials ?? [],
       issueReported: outcome?.issueReported ?? false, issueDetails: outcome?.issueDetails ?? null,
@@ -143,6 +144,9 @@ export class WorkService {
       submittedBy: outcome?.submittedBy ?? null, submittedAt: outcome?.submittedAt ?? null,
       reportedPaymentMethod: outcome?.reportedPaymentMethod ?? null,
       reportedAddOnPayment: outcome?.reportedAddOnPayment ?? null,
+      reportedOdometerKm: outcome?.reportedOdometerKm == null ? null : Number(outcome.reportedOdometerKm),
+      returnedAt: outcome?.returnedAt ?? null, returnedBy: outcome?.returnedBy ?? null,
+      returnReason: outcome?.returnReason ?? null,
       // The record as read, sent back on finalize so CS finalizes what it saw
       version: outcome?.updatedAt.toISOString() ?? null,
     };
@@ -202,7 +206,7 @@ export class WorkService {
   async page(query: PostServicePageQuery) {
     const submittedWork = (await this.prisma.workOutcome.findMany({
       where: { status: 'COMPLETED', arrivalTime: { not: null } },
-      select: { bookingUuid: true, arrivalTime: true, issueReported: true, issueDetails: true, finalized: true },
+      select: { bookingUuid: true, arrivalTime: true, issueReported: true, issueDetails: true, finalized: true, returnedAt: true },
     })).filter((work) => work.arrivalTime?.trim() && (!work.issueReported || work.issueDetails?.trim()));
     const workBy = new Map(submittedWork.map((work) => [work.bookingUuid, work]));
     const ids = [...workBy.keys()];
@@ -214,7 +218,7 @@ export class WorkService {
       .filter((summary) => ready.has(summary.id) && !/^cancelled?$/i.test(String(summary.status).trim()))
       .map((summary) => {
         const work = workBy.get(summary.id)!;
-        return { ...summary, postServiceStatus: postServiceStatusOf(work), issueReported: work.issueReported };
+        return { ...summary, postServiceStatus: postServiceStatusOf({ ...work, returned: !!work.returnedAt }), issueReported: work.issueReported };
       });
 
     // Spec bms/0039: both pages read the same status; only the search differs between them.
@@ -222,6 +226,7 @@ export class WorkService {
     const counts = {
       total: rows.length,
       pendingReview: rows.filter((row) => row.postServiceStatus === 'Pending Review').length,
+      returned: rows.filter((row) => row.postServiceStatus === 'Returned').length,
       completed: rows.filter((row) => row.postServiceStatus === 'Completed').length,
       issues: rows.filter((row) => row.issueReported === true).length,
     };
@@ -255,8 +260,8 @@ export class WorkService {
   async dashboard() {
     const open = (await this.prisma.workOutcome.findMany({
       where: { status: 'COMPLETED', arrivalTime: { not: null }, finalized: false },
-      select: { bookingUuid: true, arrivalTime: true, issueReported: true, issueDetails: true },
-    })).filter((work) => work.arrivalTime?.trim() && (!work.issueReported || work.issueDetails?.trim()));
+      select: { bookingUuid: true, arrivalTime: true, issueReported: true, issueDetails: true, returnedAt: true },
+    })).filter((work) => !work.returnedAt && work.arrivalTime?.trim() && (!work.issueReported || work.issueDetails?.trim()));
     if (!open.length) return { toVerify: 0, issues: 0 };
     const ids = open.map((work) => work.bookingUuid);
     const [readyUuids, bookings] = await Promise.all([this.dispatch.postServiceReadyBookingUuids(ids), this.bookings.byIds(ids)]);
@@ -307,6 +312,34 @@ export class WorkService {
     return this.save(id, input, actor, { kind: 'web' });
   }
 
+  /** CS returns the Driver's submission for correction without changing trip completion. */
+  async returnForCorrection(id: string, body: Record<string, unknown>, actor: string) {
+    const booking = await this.bookings.resolve(id);
+    this.ensureNotCancelled(booking);
+    await this.ensurePostServiceReady(booking.id);
+    const existing = await this.prisma.workOutcome.findUnique({ where: { bookingUuid: booking.id } });
+    if (!existing || existing.status === 'DRAFT' || !existing.submittedAt) {
+      throw new ConflictException('Only a Driver-submitted post-service record can be returned');
+    }
+    if (existing.finalized) throw alreadyFinalized();
+    const reason = optionalText(body.reason, 'return reason', 500);
+    if (!reason) throw new BadRequestException('Enter a reason for returning this record');
+    if (typeof body.version !== 'string' || body.version !== existing.updatedAt.toISOString()) {
+      throw new ConflictException({ code: 'POST_SERVICE_CHANGED', message: 'This record changed since you opened it. Reload it before returning it.', current: await this.get(booking.id) });
+    }
+    const returnedAt = new Date();
+    const { count } = await this.prisma.workOutcome.updateMany({
+      where: { bookingUuid: booking.id, updatedAt: existing.updatedAt, finalized: false },
+      data: { returnedAt, returnedBy: actor, returnReason: reason, lastEditedBy: actor, postServiceStatus: 'Returned' },
+    });
+    if (!count) {
+      const now = await this.prisma.workOutcome.findUnique({ where: { bookingUuid: booking.id }, select: { finalized: true } });
+      if (now?.finalized) throw alreadyFinalized();
+      throw new ConflictException({ code: 'POST_SERVICE_CHANGED', message: 'This record changed since you opened it. Reload it before returning it.', current: await this.get(booking.id) });
+    }
+    return this.get(booking.id);
+  }
+
   /**
    * Spec bms/0039: Customer Service verifies a submitted record and finalizes it. The record must
    * be complete (work confirmed, arrival time, issue details when an issue is reported) and unchanged
@@ -321,6 +354,7 @@ export class WorkService {
     const existing = await this.prisma.workOutcome.findUnique({ where: { bookingUuid: booking.id } });
     if (!existing || existing.status === 'DRAFT') throw new ConflictException('Only a submitted post-service record can be finalized');
     if (existing.finalized) throw alreadyFinalized();
+    if (existing.returnedAt) throw new ConflictException('This record was returned to the Driver and must be resubmitted before finalizing');
     if (typeof body.version !== 'string' || body.version !== existing.updatedAt.toISOString()) {
       throw new ConflictException({ code: 'POST_SERVICE_CHANGED', message: 'This record changed since you opened it. Check it and finalize again.', current: await this.get(booking.id) });
     }
@@ -406,6 +440,8 @@ export class WorkService {
           bookingUuid,
           submitted: !!outcome && outcome.status !== 'DRAFT',
           finalized: outcome?.finalized ?? false,
+          returned: !!outcome?.returnedAt,
+          returnReason: outcome?.returnReason ?? null,
           version: outcome?.updatedAt.toISOString() ?? null,
         };
       }),
@@ -445,6 +481,16 @@ export class WorkService {
     const paymentMethod = body.paymentMethod == null ? null : REPORTED_PAYMENT[String(body.paymentMethod)];
     const addOnPayment = body.addOnPayment == null ? null : REPORTED_ADD_ON_PAYMENT[String(body.addOnPayment)];
     if (paymentMethod === undefined || addOnPayment === undefined) throw new BadRequestException('Invalid payment method');
+    const odometerKm = body.odometerKm == null ? null : body.odometerKm;
+    if (odometerKm !== null && (
+      typeof odometerKm !== 'number' || !Number.isFinite(odometerKm) || odometerKm < 0 ||
+      odometerKm > 9999999999.99 || !/^\d+(?:\.\d{1,2})?$/.test(String(odometerKm))
+    )) {
+      throw new BadRequestException('Invalid closing odometer reading');
+    }
+    if (await this.dispatch.assignedVehicleId(bookingUuid) && odometerKm === null) {
+      throw new BadRequestException('Enter the closing odometer reading in kilometres');
+    }
     const submittedAt = body.submittedAt == null ? null : new Date(String(body.submittedAt));
     if (submittedAt && !Number.isFinite(submittedAt.getTime())) throw new BadRequestException('Invalid submission time');
     if (body.baseVersion != null && typeof body.baseVersion !== 'string') throw new BadRequestException('Invalid version');
@@ -461,6 +507,7 @@ export class WorkService {
     }, actor, { kind: 'team', submission: {
       baseVersion: (body.baseVersion as string | null | undefined) ?? null, submittedAt,
       reportedPaymentMethod: paymentMethod, reportedAddOnPayment: addOnPayment,
+      reportedOdometerKm: odometerKm,
     } });
   }
 
@@ -499,7 +546,8 @@ export class WorkService {
       issueReported, issueDetails, completionNotes,
       ...(source.kind !== 'retry' && { lastEditedBy: actor }),
       ...(team && { submittedBy: actor, submittedAt: team.submittedAt,
-        reportedPaymentMethod: team.reportedPaymentMethod, reportedAddOnPayment: team.reportedAddOnPayment }),
+        reportedPaymentMethod: team.reportedPaymentMethod, reportedAddOnPayment: team.reportedAddOnPayment,
+        reportedOdometerKm: team.reportedOdometerKm, returnedAt: null, returnedBy: null, returnReason: null }),
     };
     const update = {
       ...fields,

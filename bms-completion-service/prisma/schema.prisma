@@ -36,6 +36,10 @@ model WorkOutcome {
   // What the driver reports the client paid with; it only pre-fills Daily Sales, never a collection.
   reportedPaymentMethod String? @map("reported_payment_method") @db.VarChar(20)
   reportedAddOnPayment  String? @map("reported_add_on_payment") @db.VarChar(20)
+  reportedOdometerKm    Decimal? @map("reported_odometer_km") @db.Decimal(12, 2)
+  returnedAt            DateTime? @map("returned_at") @db.Timestamptz(6)
+  returnedBy            String? @map("returned_by") @db.Uuid
+  returnReason          String? @map("return_reason") @db.VarChar(500)
   // Who saved last (driver or web), so a driver's resubmission can't silently replace an office edit.
   lastEditedBy      String?  @map("last_edited_by") @db.Uuid
   confirmCommandId  String?  @map("confirm_command_id") @db.Uuid

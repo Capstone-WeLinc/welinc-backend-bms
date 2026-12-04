@@ -120,14 +120,14 @@ describe('TeamJobOrdersService.mine', () => {
       jobOrderNumber: 'JO-2026-0001', status: 'ONGOING', clientName: 'Dela Cruz', contactNumber: '09171234567',
       pickupTime: '08:00', dispatchTime: '07:30', driverId: DRIVER, driverName: 'Ramon Cruz',
       helperIds: [HELPER], helperNames: ['Mark Anthony'], vehicle: 'NBC 1234 Truck 1', insured: true,
-      paymentMethod: 'GCash', downPayment: 500, postServiceFormSubmitted: false,
+      vehicleId: VEHICLE, paymentMethod: 'GCash', downPayment: 500, postServiceFormSubmitted: false,
     });
   });
 
   it('returns the job orders a helper is on, newest service date first', async () => {
     const { jobOrders } = await setup().mine(HELPER_USER);
     expect(jobOrders.map((item) => item.id)).toEqual([B2, B1]);
-    expect(jobOrders[0]).toMatchObject({ status: 'PENDING', driverName: 'Subcontractor', vehicle: 'Subcontractor truck' });
+    expect(jobOrders[0]).toMatchObject({ status: 'PENDING', driverName: 'Subcontractor', vehicle: 'Subcontractor truck', vehicleId: null });
   });
 
   it('returns nothing for a login with no team member record or a bad id', async () => {
