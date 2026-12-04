@@ -99,6 +99,7 @@ async function main() {
           permit_required: item.permit, services_availed: item.specials, additional_services_availed: JSON.stringify([]),
           pickup_landmark: item.pickupLandmark, delivery_landmark: item.deliveryLandmark,
           amount: item.amount, total_amount: item.totalAmount, downpayment: item.downpayment,
+          discrepancy_note: 'No booking discrepancy reported.', flagged: false,
           status: completed ? 'Completed' : item.state === 'cancelled' ? 'Cancelled' : assigned ? 'Assigned' : 'For Plotting',
           version, operational_hold: assigned, payment_hold: item.paid, assignment_reference: assigned ? item.id : null,
           created_at: item.createdAt, updated_at: item.createdAt,

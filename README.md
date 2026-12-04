@@ -65,17 +65,21 @@ timers, images, staging jobs and provider-key delivery.
 After migrations, `npm run seed` in each service is the demo seed (spec
 [bms/0030](../docs/specs/bms/0030-year-of-demo-bookings/index.md)), run in this
 order: booking, dispatch, completion, analytics. Booking adds its catalogs and
-plans a year of bookings on the real VMMS fleet (about 0.75 jobs per bookable
-truck per day, two weeks ahead); dispatch links the crew, then gives each booking
-a truck of its type, a driver and helpers; completion adds work outcomes and
+plans at least 300 realistic bookings over a year on the real VMMS fleet, aiming
+for about one job per bookable truck per working day and two weeks ahead. It
+fills additional available truck-days only when needed to meet the 300-booking
+minimum, without exceeding each day's fleet capacity. Customer names, Philippine
+addresses, contact details, instructions and booking form fields are populated.
+Dispatch links the crew, then gives each eligible booking a truck of its type, a
+driver and helpers; completion adds finalized work outcomes and recorded
 payments. The projection worker brings them into analytics. Dispatch and
 completion read bookings and trips through the internal APIs, so the services
 must be running. Reruns add only what is missing and never overwrite edits or
 bring back deletions; booking plans again when the day or the bookable fleet
 changes (or with `BMS_SEED_REPLAN=1`), so the 12 months move with today (spec
-bms/0045). It never creates trucks or auth accounts. From
-this root, `npm run seed` runs the four in the local containers. All seed
-entrypoints reject production without the job-only `SEED_ALLOW=staging` override.
+bms/0045). It never creates trucks or auth accounts. From this root,
+`npm run seed` runs the four in the local containers. All seed entrypoints reject
+production without the job-only `SEED_ALLOW=staging` override.
 
 `npm run test:seed:integration` checks isolated real BMS databases/services with
 controlled upstream contracts. It requires the hosting-check runner/seed images

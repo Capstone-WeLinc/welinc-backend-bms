@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
   planDemo, rollPlan, truckTypeFor, helpersFor, demandFactor, isDemoBooking, paymentFor, dispatchTime, datePlus, TRUCK_TYPES, JOBS_PER_TRUCK_DAY,
-  balanceDue, COLLECTION_METHOD, INSURANCE_PRICE, COD_CHARGE,
+  balanceDue, COLLECTION_METHOD, INSURANCE_PRICE, COD_CHARGE, MINIMUM_DEMO_BOOKINGS,
 } from '../scripts/demo-common.mjs';
 
 // The local VMMS fleet today (6 trucks) and a slice of the truck rates catalog.
@@ -62,6 +62,23 @@ test('a year of history plus two weeks ahead, never more jobs a day than trucks 
   assert(perTruckDay > JOBS_PER_TRUCK_DAY * 0.7 && perTruckDay < JOBS_PER_TRUCK_DAY * 1.1, `jobs per truck per day ${perTruckDay}`);
 });
 
+test('one bookable truck still produces at least 300 complete, realistic bookings', () => {
+  const truck = { id: 'one-truck', plate: 'NDG 5821', truckType: TRUCK_TYPES.van, garage: 'Marikina' };
+  const oneTruckRates = rates.filter((rate) => rate.truckTypeId === TRUCK_TYPES.van);
+  const bookings = planDemo({ anchor, trucks: [truck], rates: oneTruckRates, materials });
+  assert(bookings.length >= MINIMUM_DEMO_BOOKINGS);
+  for (const booking of bookings) {
+    for (const field of ['client', 'fullName', 'email', 'contact', 'pickup', 'delivery', 'deliveryCity', 'itemDetails', 'instructions', 'pickupLandmark', 'deliveryLandmark', 'paymentMethod', 'totalAmount']) {
+      assert.equal(typeof booking[field], 'string', `${booking.bookingNo} missing ${field}`);
+      assert(booking[field].trim(), `${booking.bookingNo} has empty ${field}`);
+    }
+    assert(Number.isFinite(booking.amount));
+    assert(Number.isFinite(booking.downpayment));
+    assert.match(booking.pickup, /, [^,]+, [^,]+, (NCR|Bulacan|Cavite|Laguna|Rizal|Pampanga|Batangas), \d{4}$/);
+    assert.match(booking.delivery, /, [^,]+, [^,]+, (NCR|Bulacan|Cavite|Laguna|Rizal|Pampanga|Batangas), \d{4}$/);
+  }
+});
+
 test('busy and quiet seasons show in the volume (C3)', () => {
   assert(demandFactor('2026-11-29') < demandFactor('2026-11-30')); // Sunday vs Monday
   assert(demandFactor('2026-07-13') < demandFactor('2026-04-13')); // rains vs summer
@@ -114,11 +131,11 @@ test('every booking has the details the web wizard saves, at the stated shares (
   near(share((b) => b.paymentMethod === 'BDO'), 0.2, 'BDO');
   near(share((b) => b.paymentMethod === 'Xendit'), 0.2, 'Xendit');
   near(share((b) => b.materials.length > 0), 0.3, 'add-ons');
-  near(share((b) => b.downpayment !== null), 0.4, 'down payment');
+  near(share((b) => b.downpayment > 0), 0.4, 'down payment');
   near(share((b) => b.insurance), 0.2, 'insurance');
   near(share((b) => b.permit), 0.15, 'permit');
   near(share((b) => b.specials.length > 0), 0.35, 'special handling');
-  near(share((b) => b.pickupLandmark !== null), 0.5, 'pickup landmark');
+  near(share((b) => !b.pickupLandmark.startsWith('No specific')), 0.5, 'pickup landmark');
   const counts = new Set(plan.map((b) => b.materials.length));
   for (const n of [0, 1, 2, 3, 4, 5]) assert(counts.has(n), `${n} add-ons`);
   for (const b of plan) {
@@ -128,7 +145,7 @@ test('every booking has the details the web wizard saves, at the stated shares (
     const expected = b.rate + b.materials.reduce((sum, name) => sum + price.get(name), 0) + (b.insurance ? INSURANCE_PRICE : 0) + (b.paymentMethod === 'COD' ? COD_CHARGE : 0);
     assert.equal(b.amount, Math.round(expected * 100) / 100, b.bookingNo);
     assert.equal(b.totalAmount, `₱${b.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-    if (b.downpayment !== null) {
+    if (b.downpayment > 0) {
       assert.equal(b.downpayment % 10, 0);
       assert(b.downpayment >= Math.floor(b.amount * 0.3 / 10) * 10 - 10 && b.downpayment <= b.amount * 0.5, b.bookingNo);
     }

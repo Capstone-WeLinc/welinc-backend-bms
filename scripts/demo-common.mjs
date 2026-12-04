@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 export const DATASET = 'bms-demo-v3';
 export const MANILA = 'Asia/Manila';
 /** Raise it when the seeds write something new: the next plan then rewrites every demo booking nobody touched (spec bms/0045). */
-export const PLAN_FORMAT = 2;
+export const PLAN_FORMAT = 3;
 
 export function seedError(code) { const error = new Error(code); error.seedCode = code; return error; }
 
@@ -172,7 +172,8 @@ function business(index) {
 
 // ---- Volume (asks C3) ----
 
-export const JOBS_PER_TRUCK_DAY = 0.75;
+export const JOBS_PER_TRUCK_DAY = 1;
+export const MINIMUM_DEMO_BOOKINGS = 300;
 /** How busy a day is: quiet Sundays and rains, busy summer and the weeks before Christmas. */
 export function demandFactor(day) {
   const d = new Date(`${day}T00:00:00Z`), dow = d.getUTCDay(), month = d.getUTCMonth() + 1, date = d.getUTCDate();
@@ -204,7 +205,7 @@ const ITEMS = {
   'Corporate Delivery': ['40 cartons of stock for the branch', 'Display shelves and 25 boxes of merchandise', '20 sacks of rice and 30 cases of water', 'Construction materials: tiles and 60 bags of cement'],
   'Unit to Unit Transfer': ['1BR unit contents: bed, sofa, 12 boxes', 'Studio contents and a small ref', 'Cabinet, mattress and 8 boxes'],
 };
-const INSTRUCTIONS = [null, null, null, '3rd floor, no elevator.', 'Gate pass needed from the admin office.', 'Fragile: glass display cabinet.', 'Call upon arrival.', 'Loading dock opens at 8 AM.', 'Narrow street; the truck parks at the corner.'];
+const INSTRUCTIONS = ['No special handling instructions.', 'No special handling instructions.', 'No special handling instructions.', '3rd floor, no elevator.', 'Gate pass needed from the admin office.', 'Fragile: glass display cabinet.', 'Call upon arrival.', 'Loading dock opens at 8 AM.', 'Narrow street; the truck parks at the corner.'];
 
 // ---- Booking details the web wizard always saves (spec bms/0040) ----
 
@@ -236,11 +237,11 @@ export function bookingDetails(bookingNo, rate, materials) {
   const addOns = r() < SHARES.addOns ? some(r, materials, 1 + Math.floor(r() * 5)) : [];
   const insurance = r() < SHARES.insurance, permit = r() < SHARES.permit;
   const specials = r() < SHARES.specials ? some(r, SPECIALS, 1 + Math.floor(r() * 2)) : [];
-  const pickupLandmark = r() < SHARES.landmark ? pick(r, LANDMARKS) : null;
-  const deliveryLandmark = r() < SHARES.landmark ? pick(r, LANDMARKS) : null;
+  const pickupLandmark = r() < SHARES.landmark ? pick(r, LANDMARKS) : 'No specific pickup landmark.';
+  const deliveryLandmark = r() < SHARES.landmark ? pick(r, LANDMARKS) : 'No specific delivery landmark.';
   const amount = money(rate + addOns.reduce((sum, item) => sum + item.price, 0) + (insurance ? INSURANCE_PRICE : 0) + (paymentMethod === 'COD' ? COD_CHARGE : 0));
   const hasDownpayment = r() < SHARES.downpayment;
-  const downpayment = hasDownpayment ? Math.floor((amount * (0.3 + 0.2 * r())) / 10) * 10 : null;
+  const downpayment = hasDownpayment ? Math.floor((amount * (0.3 + 0.2 * r())) / 10) * 10 : 0;
   return {
     paymentMethod, materials: addOns.map((item) => item.name), insurance, permit, specials,
     pickupLandmark, deliveryLandmark, amount, totalAmount: pesos(amount), downpayment,
@@ -266,15 +267,37 @@ export function planDemo({ anchor, trucks, rates, materials, lastNumbers = {}, k
   const bucketList = [...buckets.values()].sort((a, b) => `${a.truckType}|${a.garage}`.localeCompare(`${b.truckType}|${b.garage}`));
   const people = ownEmails(Array.from({ length: 260 }, (_, i) => person(i))), businesses = ownEmails(Array.from({ length: 70 }, (_, i) => business(i)));
   const planned = [];
+  const days = [];
   for (let offset = -HISTORY_DAYS; offset <= FUTURE_DAYS; offset++) {
     const day = datePlus(anchor, offset), r = random(`day:${day}`);
     const booked = offset > 0 ? Math.max(0.1, 1 - offset / (FUTURE_DAYS + 2)) : 1;
+    const slots = [];
     for (const bucket of bucketList) {
       const want = bucket.count * JOBS_PER_TRUCK_DAY * demandFactor(day) * booked * (0.85 + 0.3 * r());
       const count = Math.min(bucket.count, Math.floor(want) + (r() < want % 1 ? 1 : 0));
+      const routes = garageRoutes(bucket.garage).filter((code) => rates.some((rate) => rate.truckTypeId === bucket.truckType && rate.locationCode === code));
+      slots.push({ bucket, count: routes.length ? count : 0, routes });
+    }
+    days.push({ day, offset, r, slots });
+  }
+  let remaining = MINIMUM_DEMO_BOOKINGS - days.reduce((total, entry) => total + entry.slots.reduce((sum, slot) => sum + slot.count, 0), 0);
+  if (remaining > 0) {
+    const busyDaysFirst = [...days].sort((a, b) => demandFactor(b.day) - demandFactor(a.day) || a.day.localeCompare(b.day));
+    for (const entry of busyDaysFirst) {
+      for (const slot of entry.slots) {
+        if (!slot.routes.length) continue;
+        const added = Math.min(remaining, slot.bucket.count - slot.count);
+        slot.count += added;
+        remaining -= added;
+        if (!remaining) break;
+      }
+      if (!remaining) break;
+    }
+  }
+  if (remaining > 0) throw seedError('FLEET_CANNOT_SUPPORT_MINIMUM_DEMO_BOOKINGS');
+  for (const { day, offset, r, slots } of days) {
+    for (const { bucket, count, routes } of slots) {
       for (let slot = 0; slot < count; slot++) {
-        const routes = garageRoutes(bucket.garage).filter((code) => rates.some((rate) => rate.truckTypeId === bucket.truckType && rate.locationCode === code));
-        if (!routes.length) continue;
         const code = pick(r, routes), service = weighted(r, SERVICES[bucket.truckType]), time = weighted(r, TIMES);
         const pm = /PM/.test(time);
         const options = rates.filter((rate) => rate.truckTypeId === bucket.truckType && rate.locationCode === code);

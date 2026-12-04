@@ -103,7 +103,7 @@ async function main() {
           id: booking.id, job_order_no: `JO-${booking.date.slice(0, 4)}-${String(number).padStart(4, '0')}`, booking_uuid: booking.id,
           booking_id_alias: booking.bookingId, client: booking.client, service_date: booking.date, truck: truck.plate,
           team: [driver.name, ...crew.map((h) => h.name)].join(', ').slice(0, 100), total_amount: booking.amount,
-          status: booking.date <= today ? 'Distributed' : 'Pending', state: 'ACTIVE',
+          status: booking.date <= today ? 'Distributed' : 'Pending', state: 'ACTIVE', needs_update: false,
           generated_at: assignedAt, created_at: assignedAt, updated_at: assignedAt,
         }, booking.id);
         number++;
