@@ -37,13 +37,17 @@ export class WorkController {
   upsert(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: ActorRequest) {
     return this.work.upsert(id, body, request.bmsIdentity!.sub!);
   }
+  @Post(':id/return') @BmsRoles('CUSTOMER_SUPPORT')
+  returnForCorrection(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: ActorRequest) {
+    return this.work.returnForCorrection(id, body ?? {}, request.bmsIdentity!.sub!);
+  }
   @Post(':id/finalize') @BmsRoles('CUSTOMER_SUPPORT')
   finalize(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: ActorRequest) {
     return this.work.finalize(id, body ?? {}, request.bmsIdentity!.sub!);
   }
 }
 
-const POST_SERVICE_TABS = ['All', 'Pending Review', 'Completed', 'Issue Reported'] as const;
+const POST_SERVICE_TABS = ['All', 'Pending Review', 'Returned', 'Completed', 'Issue Reported'] as const;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Reads and checks GET /post-service/page's query (spec bms/0038). */

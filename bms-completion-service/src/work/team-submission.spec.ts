@@ -24,7 +24,7 @@ let commands: Row[];
 /** Each write moves updatedAt forward, like Prisma's @updatedAt. */
 const stamp = () => new Date((clock += 1000));
 
-function setup() {
+function setup(options: { vehicleId?: string | null } = {}) {
   outcomes = [];
   clock = Date.parse('2026-12-01T00:00:00Z');
   bookingStatus = 'Assigned';
@@ -75,6 +75,7 @@ function setup() {
   const dispatch: any = {
     postServiceReadyBookingUuids: async () => [BOOKING, NOT_MINE],
     driverBookingUuids: async (userId: string) => (userId === DRIVER ? [BOOKING] : []),
+    assignedVehicleId: async () => options.vehicleId === undefined ? 'vmms-vehicle-1' : options.vehicleId,
     snapshot: async () => ({ garage: '', deliveryType: 'Inhouse', plateNumber: '', assignedTeam: '' }),
   };
   return new WorkService(prisma, bookings, dispatch);
@@ -82,7 +83,8 @@ function setup() {
 
 const form = (extra: Row = {}) => ({
   serviceCompleted: true, arrivalTime: '14:30', addOns: ['Bubble wrap'], paymentMethod: 'BANK_TRANSFER', addOnPayment: 'COD',
-  completionNotes: 'Client happy', issueReported: false, issueDetails: '', submittedAt: '2026-12-01T06:30:00.000Z', baseVersion: null, ...extra,
+  completionNotes: 'Client happy', issueReported: false, issueDetails: '', odometerKm: 12345.6,
+  submittedAt: '2026-12-01T06:30:00.000Z', baseVersion: null, ...extra,
 });
 
 async function conflictCode(promise: Promise<unknown>) {
@@ -103,12 +105,13 @@ describe('WorkService.submitFromTeam', () => {
       addOnItems: [{ name: 'Bubble Wrap', price: 1000 }], addOnTotal: 1000,
       completionNotes: 'Client happy', issueDetails: null, submittedBy: DRIVER, lastEditedBy: DRIVER,
       finalized: false, finalizedBy: null, finalizedAt: null, reportedPaymentMethod: 'BDO', reportedAddOnPayment: 'Cash',
+      reportedOdometerKm: 12345.6,
     });
     expect(saved.submittedAt.toISOString()).toBe('2026-12-01T06:30:00.000Z');
     expect(commands).toHaveLength(1);
     expect(answer).toMatchObject({
       bookingUuid: BOOKING, postServiceLocked: false, serviceCompleted: true, reportedPaymentMethod: 'BDO',
-      postServiceStatus: 'Pending Review', amountDue: 4000, remainingBalance: 4000, version: saved.updatedAt.toISOString(),
+      reportedOdometerKm: 12345.6, postServiceStatus: 'Pending Review', amountDue: 4000, remainingBalance: 4000, version: saved.updatedAt.toISOString(),
     });
   });
 
@@ -116,6 +119,32 @@ describe('WorkService.submitFromTeam', () => {
     const service = setup();
     await service.submitFromTeam(BOOKING, form({ issueReported: true, issueDetails: 'Scratched cabinet' }), DRIVER);
     expect(outcomes[0]).toMatchObject({ status: 'COMPLETED', postServiceStatus: 'Issue Reported', finalized: false });
+  });
+
+  it('requires a valid odometer reading when a VMMS vehicle is assigned', async () => {
+    const service = setup();
+    await expect(service.submitFromTeam(BOOKING, form({ odometerKm: null }), DRIVER)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.submitFromTeam(BOOKING, form({ odometerKm: -1 }), DRIVER)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.submitFromTeam(BOOKING, form({ odometerKm: 123.456 }), DRIVER)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.submitFromTeam(BOOKING, form({ odometerKm: 10000000000 }), DRIVER)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('preserves the existing submission flow when no VMMS vehicle is assigned', async () => {
+    const service = setup({ vehicleId: null });
+    await service.submitFromTeam(BOOKING, form({ odometerKm: null }), DRIVER);
+    expect(outcomes[0].reportedOdometerKm).toBeNull();
+  });
+
+  it('returns a submission with a reason and clears the return after the driver resubmits', async () => {
+    const service = setup();
+    await service.submitFromTeam(BOOKING, form(), DRIVER);
+    const version = outcomes[0].updatedAt.toISOString();
+    await service.returnForCorrection(BOOKING, { reason: 'Confirm the closing reading', version }, CS);
+    expect(outcomes[0]).toMatchObject({ returnReason: 'Confirm the closing reading', postServiceStatus: 'Returned', returnedBy: CS });
+    const returnedVersion = outcomes[0].updatedAt.toISOString();
+    await expect(service.finalize(BOOKING, { version: returnedVersion }, CS)).rejects.toBeInstanceOf(ConflictException);
+    await service.submitFromTeam(BOOKING, form({ baseVersion: returnedVersion, odometerKm: 12346 }), DRIVER);
+    expect(outcomes[0]).toMatchObject({ returnReason: null, returnedAt: null, reportedOdometerKm: 12346, postServiceStatus: 'Pending Review' });
   });
 
   it('saves a draft when the service is not completed and no issue is reported', async () => {
@@ -200,12 +229,17 @@ describe('WorkService.submitFromTeam', () => {
 });
 
 describe('WorkService.teamStatus', () => {
-  it("lists the driver's bookings with submitted, finalized and version", async () => {
+  it("lists the driver's bookings with submission, return, finalization and version", async () => {
     const service = setup();
-    expect(await service.teamStatus(DRIVER)).toEqual({ items: [{ bookingUuid: BOOKING, submitted: false, finalized: false, version: null }] });
+    expect(await service.teamStatus(DRIVER)).toEqual({ items: [{
+      bookingUuid: BOOKING, submitted: false, finalized: false, returned: false, returnReason: null, version: null,
+    }] });
     const first = await service.submitFromTeam(BOOKING, form(), DRIVER);
     await service.finalize(BOOKING, { version: first.version }, CS);
-    expect(await service.teamStatus(DRIVER)).toEqual({ items: [{ bookingUuid: BOOKING, submitted: true, finalized: true, version: outcomes[0].updatedAt.toISOString() }] });
+    expect(await service.teamStatus(DRIVER)).toEqual({ items: [{
+      bookingUuid: BOOKING, submitted: true, finalized: true, returned: false, returnReason: null,
+      version: outcomes[0].updatedAt.toISOString(),
+    }] });
     expect(await service.teamStatus(OTHER_DRIVER)).toEqual({ items: [] });
   });
 });

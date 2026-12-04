@@ -5,7 +5,7 @@ import { postServicePageQuery } from './work.controller';
 // covers: spec bms/0038 (the Post-Service pages' list, one page at a time) and spec bms/0039 (one status for both pages)
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-type Row = { n: number; status?: string; fin?: boolean; issue?: boolean; client?: string; date?: string; ready?: boolean; arrival?: string | null; details?: string | null };
+type Row = { n: number; status?: string; fin?: boolean; issue?: boolean; returned?: boolean; client?: string; date?: string; ready?: boolean; arrival?: string | null; details?: string | null };
 
 function setup(rows: Row[]) {
   const summaries = rows.map((r) => ({
@@ -15,6 +15,7 @@ function setup(rows: Row[]) {
   const work = rows.map((r) => ({
     bookingUuid: uuid(r.n), arrivalTime: r.arrival === undefined ? '8:00 AM' : r.arrival, issueReported: r.issue ?? false,
     issueDetails: r.details === undefined ? (r.issue ? 'Scratched sofa' : null) : r.details, finalized: r.fin ?? false,
+    returnedAt: r.returned ? new Date('2026-12-01T01:00:00Z') : null,
     additionalMaterials: [], completionNotes: null, finalizedAt: null, finalizedBy: null,
     addOnItems: [], addOnTotal: '0', updatedAt: new Date('2026-12-01T00:00:00Z'),
   }));
@@ -64,11 +65,19 @@ describe('post-service list, one page at a time', () => {
   it('counts and filters by the status both pages share', async () => {
     const { service } = setup(rows);
     for (const rules of ['admin', 'cs'] as const) {
-      expect((await service.page(query({ rules }))).counts).toEqual({ total: 6, pendingReview: 3, completed: 1, issues: 2 });
+      expect((await service.page(query({ rules }))).counts).toEqual({ total: 6, pendingReview: 3, returned: 0, completed: 1, issues: 2 });
       expect(nos(await service.page(query({ rules, tab: 'Pending Review' })))).toEqual(['BN-9', 'BN-3', 'BN-2']);
       expect(nos(await service.page(query({ rules, tab: 'Completed' })))).toEqual(['BN-1']);
       expect(nos(await service.page(query({ rules, tab: 'Issue Reported' })))).toEqual(['BN-10', 'BN-4']);
     }
+  });
+
+  it('lists and filters returned records separately, including returned issues', async () => {
+    const { service } = setup([{ n: 11, returned: true, issue: true }]);
+    const answer = await service.page(query({ tab: 'Returned' }));
+    expect(nos(answer)).toEqual(['BN-11']);
+    expect(answer.items[0].postServiceStatus).toBe('Returned');
+    expect(answer.counts.returned).toBe(1);
   });
 
   it('searches the booking number or client: Admin as typed, CS trimmed', async () => {

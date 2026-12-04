@@ -15,7 +15,7 @@ export type TeamJobOrder = {
   clientName: string; contactNumber: string;
   date: string; pickupTime: string; dispatchTime: string;
   driverId: string; driverName: string; helperIds: string[]; helperNames: string[];
-  garage: string; vehicle: string;
+  garage: string; vehicle: string; vehicleId: string | null;
   pickupArea: string; pickupAddress: string; deliveryArea: string; deliveryAddress: string;
   estimatedItems: number; itemDescription: string; customerInstruction: string;
   insured: boolean; paymentMethod: string;
@@ -110,6 +110,7 @@ export function jobOrderCard(
     helperNames: assignment.helperIds.map((id) => names.helpers.get(id) ?? 'Assigned helper'),
     garage: text(assignment.garage),
     vehicle: assignment.vehicleId ? names.vehicles.get(assignment.vehicleId) ?? text(order.truck) : subcon ? 'Subcontractor truck' : text(order.truck),
+    vehicleId: assignment.vehicleId,
     pickupArea: text(booking.pickupLandmark),
     pickupAddress: text(booking.pickupAddress),
     deliveryArea: text(booking.deliveryLandmark),

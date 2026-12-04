@@ -3,14 +3,15 @@ import { BadRequestException } from '@nestjs/common';
 /** One add-on on a post-service record, priced when it was saved (spec bms/0039). */
 export type AddOnItem = { name: string; price: number };
 
-/** The statuses a post-service record shows (spec bms/0039). "Finalized" is a flag, not a status. */
-export type PostServiceStatus = 'Pending Review' | 'Completed' | 'Issue Reported';
+/** The statuses a post-service record shows. "Finalized" is a flag, not a status. */
+export type PostServiceStatus = 'Pending Review' | 'Returned' | 'Completed' | 'Issue Reported';
 
 /**
- * What a record shows: an issue stays visible whether or not it is finalized; otherwise a finalized
- * record is Completed and an open one waits in Pending Review.
+ * What a record shows: a returned submission waits on the Driver; otherwise issues stay visible,
+ * finalized work is Completed, and open work waits in Pending Review.
  */
-export function postServiceStatusOf(record: { issueReported: boolean; finalized: boolean }): PostServiceStatus {
+export function postServiceStatusOf(record: { issueReported: boolean; finalized: boolean; returned?: boolean }): PostServiceStatus {
+  if (record.returned) return 'Returned';
   if (record.issueReported) return 'Issue Reported';
   return record.finalized ? 'Completed' : 'Pending Review';
 }

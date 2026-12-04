@@ -46,6 +46,26 @@ export class DispatchClient {
     } catch { throw new ServiceUnavailableException('Dispatch assignment check unavailable'); }
   }
 
+  /** The existing VMMS-sourced vehicle ID on a confirmed dispatch assignment, if any. */
+  async assignedVehicleId(bookingUuid: string): Promise<string | null> {
+    const key = process.env.BMS_INTERNAL_SERVICE_KEY;
+    if (!key || key.length < 32) throw new ServiceUnavailableException('Internal service identity is not configured');
+    const root = process.env.DISPATCH_API_URL || 'http://127.0.0.1:3022';
+    try {
+      const response = await fetch(new URL(`/internal/dispatch/assignments/${encodeURIComponent(bookingUuid)}`, root), {
+        headers: { 'x-bms-service-key': key }, signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw new Error('Dispatch assignment unavailable');
+      const body = await response.json() as { item?: { vehicleId?: unknown } | null };
+      if (!body.item || typeof body.item !== 'object' || !('vehicleId' in body.item)) {
+        throw new Error('Invalid dispatch assignment response');
+      }
+      if (body.item.vehicleId === null) return null;
+      if (typeof body.item.vehicleId !== 'string' || !body.item.vehicleId) throw new Error('Invalid dispatch assignment response');
+      return body.item.vehicleId;
+    } catch { throw new ServiceUnavailableException('Dispatch assignment unavailable'); }
+  }
+
   async snapshot(bookingUuid: string): Promise<DispatchSnapshot> {
     const key = process.env.BMS_INTERNAL_SERVICE_KEY;
     if (!key || key.length < 32) throw new ServiceUnavailableException('Internal service identity is not configured');

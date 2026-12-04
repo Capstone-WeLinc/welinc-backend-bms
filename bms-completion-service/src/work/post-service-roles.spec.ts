@@ -31,6 +31,7 @@ describe('post-service status', () => {
     expect(postServiceStatusOf({ issueReported: false, finalized: true })).toBe('Completed');
     expect(postServiceStatusOf({ issueReported: true, finalized: false })).toBe('Issue Reported');
     expect(postServiceStatusOf({ issueReported: true, finalized: true })).toBe('Issue Reported');
+    expect(postServiceStatusOf({ issueReported: true, finalized: false, returned: true })).toBe('Returned');
   });
 });
 
