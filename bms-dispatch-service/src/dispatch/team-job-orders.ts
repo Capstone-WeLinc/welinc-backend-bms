@@ -44,6 +44,11 @@ export function isCancelled(booking: Pick<BookingRecord, 'status'>) {
   return /^cancelled?$/i.test(text(booking.status));
 }
 
+function hasCompleteJobOrderAssignment(assignment: DispatchAssignment) {
+  return Boolean(text(assignment.dispatchTime) && assignment.helperIds.length > 0 &&
+    (assignment.deliveryType === 'Subcon' || (assignment.driverId && assignment.vehicleId && assignment.garage)));
+}
+
 /**
  * A booking or dispatch time as 24h "HH:mm", the format the app shows. Takes the first time in the
  * text, so "8:30 AM", "08:30", "8 AM" and "08:30 - 10:00" all work. Empty when there is none.
@@ -179,7 +184,9 @@ export class TeamJobOrdersService {
     const jobOrders = orders.flatMap((order) => {
       const booking = bookings.get(order.bookingUuid);
       const assignment = byBooking.get(order.bookingUuid);
-      return booking && assignment && !isCancelled(booking) ? [jobOrderCard(order, assignment, booking, names)] : [];
+      return booking && assignment && hasCompleteJobOrderAssignment(assignment) &&
+        booking.status !== 'Needs Reschedule' && !isCancelled(booking)
+        ? [jobOrderCard(order, assignment, booking, names)] : [];
     });
     jobOrders.sort((a, b) => b.date.localeCompare(a.date) || a.jobOrderNumber.localeCompare(b.jobOrderNumber));
     return { jobOrders };

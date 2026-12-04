@@ -42,6 +42,14 @@ describe('job order list, one page at a time', () => {
     expect((await service.jobOrderPage(query())).counts).toEqual({ total: 5, pending: 3, distributed: 2 });
   });
 
+  it('omits Needs Reschedule bookings from rows, counts, and distribution dialog blockers', async () => {
+    const { service } = setup([...rows, { n: 4, status: 'Distributed', bookingStatus: 'Needs Reschedule' }]);
+    const answer = await service.jobOrderPage(query());
+    expect(answer.items.map((item) => item.jobOrderNo)).not.toContain('JO-2026-0004');
+    expect(answer.counts).toEqual({ total: 5, pending: 3, distributed: 2 });
+    expect(answer.openWithJobOrder).not.toContain('WL-4');
+  });
+
   it('searches the job order number, client or booking number as typed, and filters by status', async () => {
     const { service } = setup(rows);
     const nos = async (over: object) => (await service.jobOrderPage(query(over))).items.map((item) => item.jobOrderNo);

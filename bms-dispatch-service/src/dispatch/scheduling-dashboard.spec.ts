@@ -11,17 +11,17 @@ const booking = (n: number, date: string, status: string) => ({
   id: uuid(n), bookingId: `WL-${n}`, bookingNo: `BN-${n}`, client: `Client ${n}`, service: 'Moving', date, status,
   version: 1, amount: 1000 * n, pickupAddress: 'A', deliveryAddress: 'B', preferredTime: '8:00 AM',
 });
-const confirmed = (n: number, extra = {}) => ({ bookingUuid: uuid(n), state: 'CONFIRMED', dispatchTime: '08:00', garage: 'North', deliveryType: 'Inhouse', vehicleId: null, driverId: 'd1', helperIds: ['h1'], ...extra });
+const confirmed = (n: number, extra = {}) => ({ bookingUuid: uuid(n), state: 'CONFIRMED', dispatchTime: '08:00', garage: 'North', deliveryType: 'Inhouse', vehicleId: 'v1', driverId: 'd1', helperIds: ['h1'], ...extra });
 
 function setup() {
   const bookings = [
     booking(1, today, 'Assigned'), booking(2, today, 'For Plotting'),
-    booking(3, shift(-3), 'For Plotting'), booking(4, shift(-1), 'Rescheduled'), booking(5, shift(-2), 'For Plotting'),
+    booking(3, shift(-3), 'For Plotting'), booking(4, shift(-1), 'Rescheduled'), booking(5, shift(-2), 'Needs Reschedule'),
     booking(6, shift(2), 'For Plotting'), booking(7, shift(7), 'Rescheduled'), booking(8, shift(3), 'For Plotting'),
   ];
-  const assignments = [confirmed(1), confirmed(5), confirmed(8)];
+  const assignments = [confirmed(1, { serviceDate: today }), confirmed(5, { serviceDate: shift(-2) }), confirmed(8, { serviceDate: shift(3) })];
   const orders = [
-    { id: 'jo-a', jobOrderNo: 'JO-A', bookingUuid: uuid(1), bookingIdAlias: 'WL-1', client: 'Client 1', serviceDate: shift(1), truck: 'ABC 123', team: 'T', status: 'Pending', state: 'ACTIVE', createdAt: new Date(1) },
+    { id: 'jo-a', jobOrderNo: 'JO-A', bookingUuid: uuid(1), bookingIdAlias: 'WL-1', client: 'Client 1', serviceDate: today, truck: 'ABC 123', team: 'T', status: 'Pending', state: 'ACTIVE', createdAt: new Date(1) },
     { id: 'jo-b', jobOrderNo: 'JO-B', bookingUuid: uuid(5), bookingIdAlias: 'WL-5', client: 'Client 5', serviceDate: shift(-2), truck: null, team: null, status: 'Pending', state: 'ACTIVE', createdAt: new Date(2) },
     { id: 'jo-c', jobOrderNo: 'JO-C', bookingUuid: uuid(6), bookingIdAlias: 'WL-6', client: 'Client 6', serviceDate: shift(2), truck: null, team: null, status: 'Pending', state: 'ACTIVE', createdAt: new Date(3) },
   ];
@@ -69,8 +69,8 @@ describe('scheduling dashboard', () => {
     const { service, bookingClient } = setup();
     const { toDistribute } = await service.schedulingDashboard();
     // jo-c's booking 6 has no confirmed assignment, so it isn't ready
-    expect(toDistribute.total).toBe(2);
-    expect(toDistribute.items.map((item) => [item.jobOrderNo, item.bookingNo, item.totalAmount])).toEqual([['JO-A', 'BN-1', '₱1,000.00'], ['JO-B', 'BN-5', '₱5,000.00']]);
+    expect(toDistribute.total).toBe(1);
+    expect(toDistribute.items.map((item) => [item.jobOrderNo, item.bookingNo, item.totalAmount])).toEqual([['JO-A', 'BN-1', '₱1,000.00']]);
     expect(bookingClient.byIds).toHaveBeenCalledWith([uuid(1), uuid(5)]);
   });
 });
