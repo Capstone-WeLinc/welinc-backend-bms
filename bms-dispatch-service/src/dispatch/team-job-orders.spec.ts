@@ -67,9 +67,9 @@ function where(row: Row, cond: Row): boolean {
   });
 }
 
-function setup(overrides: { fleetDown?: boolean } = {}) {
+function setup(overrides: { fleetDown?: boolean; needsReschedule?: string[] } = {}) {
   const assignment = (bookingUuid: string, driverId: string | null, helperIds: string[], extra: Row = {}) => ({
-    bookingUuid, driverId, helperIds, state: 'CONFIRMED', deliveryType: 'Inhouse', vehicleId: VEHICLE,
+    bookingUuid, driverId, helperIds, state: 'CONFIRMED', serviceDate: '2026-12-01', deliveryType: 'Inhouse', vehicleId: VEHICLE,
     garage: 'Marikina', dispatchTime: '7:30 AM', ...extra,
   });
   const order = (bookingUuid: string, no: string, extra: Row = {}) => ({
@@ -102,7 +102,8 @@ function setup(overrides: { fleetDown?: boolean } = {}) {
     pickupAddress: 'Pasig', deliveryAddress: 'Marikina', contact: '09171234567', hasInsurance: true, downpayment: '500.00',
     requestedPaymentMethod: 'GCash', ...extra,
   });
-  const bookings: any = { list: async () => [booking(B1), booking(B2, { date: '2099-12-03' }), booking(B3), booking(B4, { status: 'Cancelled' }), booking(B5), booking(B6)] };
+  const bookings: any = { list: async () => [booking(B1), booking(B2, { date: '2099-12-03' }), booking(B3), booking(B4, { status: 'Cancelled' }), booking(B5), booking(B6)]
+    .map((row) => overrides.needsReschedule?.includes(row.id) ? { ...row, status: 'Needs Reschedule' } : row) };
   const down = async () => { throw new Error('down'); };
   const fleet: any = overrides.fleetDown ? { drivers: down, helpers: down, vehicles: down } : {
     drivers: async () => [{ id: DRIVER, fullName: 'Ramon Cruz' }],
@@ -138,6 +139,14 @@ describe('TeamJobOrdersService.mine', () => {
   it('still returns the cards with placeholder names when Auth or VMMS is down', async () => {
     const { jobOrders } = await setup({ fleetDown: true }).mine(DRIVER_USER);
     expect(jobOrders[0]).toMatchObject({ driverName: 'Assigned driver', helperNames: ['Assigned helper'], vehicle: 'ABC 123' });
+  });
+
+  it('does not deliver a Needs Reschedule booking to its driver or helpers', async () => {
+    const service = setup({ needsReschedule: [B1, B2] });
+    const driver = await service.mine(DRIVER_USER);
+    const helper = await service.mine(HELPER_USER);
+    expect(driver.jobOrders.map((item) => item.id)).not.toContain(B1);
+    expect(helper.jobOrders.map((item) => item.id)).not.toContain(B2);
   });
 });
 

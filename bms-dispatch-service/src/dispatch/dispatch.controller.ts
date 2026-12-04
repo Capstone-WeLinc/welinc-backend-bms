@@ -35,7 +35,7 @@ export class DispatchController {
   releaseForReview(@Param('bookingUuid') bookingUuid: string) { return this.dispatch.releaseForReview(bookingUuid); }
 
   @Get('job-orders')
-  jobOrders() { return this.dispatch.jobOrders(); }
+  jobOrders() { return this.dispatch.jobOrdersForDisplay(); }
 
   /** Spec bms/0034: job orders issued between two Manila days, for the Operational Report. Before `:id`. */
   @Get('job-orders/issued') @BmsRoles('ADMIN')
