@@ -26,12 +26,12 @@ INSERT INTO booking_services_catalog (id, name, description, updated_at) VALUES
 ON CONFLICT (name) DO NOTHING;
 
 INSERT INTO "truck_rates" ("id", "truck_type_id", "location_code", "name", "dimensions", "inclusions", "rate_6hr", "image_url", "is_active") VALUES
-('5a1d9b42-11aa-4b10-8a10-000000000001', '6W 14ft. with Lifter', 'NC', 'NC: 6W 14 FT. W/ Lifter (2 Helpers)', '6W - 14 x 7 x 6 FT. (L x H x W)', 'Gas, Driver, Helper/s, Insurance as per T&C', 6990, NULL, TRUE),
-('5a1d9b42-11aa-4b10-8a10-000000000002', '6W 14ft. with Lifter', 'NC', 'NC: 6W 14 FT. W/ Lifter (2 Helpers) (PM)', '6W - 14 x 7 x 6 FT. (L x H x W)', 'Gas, Driver, Helpers, Insurance as per T&C', 6291, NULL, TRUE),
-('5a1d9b42-11aa-4b10-8a10-000000000003', '10ft. Closed Van', 'NC', 'NC: 10FT. Closed Van (2 Helpers)', '10 x 6 x 6 FT. (L x H x W)', 'Gas, Driver, Helper/s, Insurance as per T&C', 6490, NULL, TRUE),
-('5a1d9b42-11aa-4b10-8a10-000000000004', '10ft. Closed Van', 'NC', 'NC: 10FT. Closed Van (2 Helpers) (PM)', '10 x 6 x 6 FT. (L x H x W)', 'Gas, Driver, Helper/s, Insurance as per T&C', 5841, NULL, TRUE),
-('5a1d9b42-11aa-4b10-8a10-000000000005', '4W L300 FB Van', 'NC', 'NC: 4W L300 FB Van', '4W - 7''5" x 4 x 4 FT. (L x H x W)', 'Gas, Driver, Helper, Insurance as per T&C', 3990, NULL, TRUE),
-('5a1d9b42-11aa-4b10-8a10-000000000006', '4W L300 FB Van', 'NC', 'NC: 4W L300 FB Van (PM)', '4W - 7''5" x 4 x 4 FT. (L x H x W)', 'Gas, Driver, Helper, Insurance as per T&C', 3591, NULL, TRUE)
+('5a1d9b42-11aa-4b10-8a10-000000000001', '6W 14ft. with Lifter', 'NC', 'NC: 6W 14 FT. W/ Lifter (2 Helpers)', '6W - 14 x 7 x 6 FT. (L x H x W)', 'Gas, Driver, Helper/s, Insurance as per T&C', 6990, '/images/truck-rates/nc-6w-14ft.jpg', TRUE),
+('5a1d9b42-11aa-4b10-8a10-000000000002', '6W 14ft. with Lifter', 'NC', 'NC: 6W 14 FT. W/ Lifter (2 Helpers) (PM)', '6W - 14 x 7 x 6 FT. (L x H x W)', 'Gas, Driver, Helpers, Insurance as per T&C', 6291, '/images/truck-rates/nc-6w-14ft.jpg', TRUE),
+('5a1d9b42-11aa-4b10-8a10-000000000003', '10ft. Closed Van', 'NC', 'NC: 10FT. Closed Van (2 Helpers)', '10 x 6 x 6 FT. (L x H x W)', 'Gas, Driver, Helper/s, Insurance as per T&C', 6490, '/images/truck-rates/nc-10ft-closed-van.jpg', TRUE),
+('5a1d9b42-11aa-4b10-8a10-000000000004', '10ft. Closed Van', 'NC', 'NC: 10FT. Closed Van (2 Helpers) (PM)', '10 x 6 x 6 FT. (L x H x W)', 'Gas, Driver, Helper/s, Insurance as per T&C', 5841, '/images/truck-rates/nc-10ft-closed-van-pm.jpg', TRUE),
+('5a1d9b42-11aa-4b10-8a10-000000000005', '4W L300 FB Van', 'NC', 'NC: 4W L300 FB Van', '4W - 7''5" x 4 x 4 FT. (L x H x W)', 'Gas, Driver, Helper, Insurance as per T&C', 3990, '/images/truck-rates/nc-4w-l300.jpg', TRUE),
+('5a1d9b42-11aa-4b10-8a10-000000000006', '4W L300 FB Van', 'NC', 'NC: 4W L300 FB Van (PM)', '4W - 7''5" x 4 x 4 FT. (L x H x W)', 'Gas, Driver, Helper, Insurance as per T&C', 3591, '/images/truck-rates/nc-4w-l300.jpg', TRUE)
 ON CONFLICT ("truck_type_id", "location_code", "name") DO NOTHING;
 
 INSERT INTO "truck_rates" ("id", "truck_type_id", "location_code", "name", "dimensions", "inclusions", "rate_6hr", "image_url", "is_active") VALUES

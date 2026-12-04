@@ -38,6 +38,29 @@ export class InternalDispatchController {
     if (!ids.length) return [];
     return this.prisma.dispatchAssignment.findMany({ where: { bookingUuid: { in: ids as string[] }, state: 'CONFIRMED' } });
   }
+  /** The assigned driver's account for each confirmed trip (used by the completion demo seed). */
+  @Post('assigned-driver-accounts')
+  async assignedDriverAccounts(@Body() body: { bookingUuids?: unknown }, @Headers('x-bms-service-key') key: string) {
+    this.authenticate(key);
+    const ids = body?.bookingUuids;
+    if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))) {
+      throw new BadRequestException('bookingUuids must be up to 1000 booking UUIDs');
+    }
+    if (!ids.length) return [];
+    const assignments = await this.prisma.dispatchAssignment.findMany({
+      where: { bookingUuid: { in: ids as string[] }, state: 'CONFIRMED' },
+      select: { bookingUuid: true, driverId: true },
+    });
+    const driverIds = [...new Set(assignments.flatMap((item) => item.driverId ? [item.driverId] : []))];
+    const drivers = driverIds.length
+      ? await this.prisma.driver.findMany({ where: { id: { in: driverIds } }, select: { id: true, userId: true } })
+      : [];
+    const userByDriver = new Map(drivers.map((driver) => [driver.id, driver.userId]));
+    return assignments.map((item) => ({
+      bookingUuid: item.bookingUuid,
+      userId: item.driverId ? userByDriver.get(item.driverId) ?? null : null,
+    }));
+  }
   /**
    * Spec bms/0045, the demo seed: which of these bookings have a trip or job order someone edited or
    * made in the app, so the seed leaves their bookings alone.

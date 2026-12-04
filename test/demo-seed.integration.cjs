@@ -143,10 +143,10 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
   for(const owner of ['booking','dispatch','completion'])await demo(owner);
   assert.deepEqual(await counts(),initial);
   console.log('Verified repeatable owner seeds and interrupted-run recovery.');
-  const {seedId,paymentFor}=await import('../scripts/demo-common.mjs');
-  const planned=(await query('booking','SELECT manifest FROM bms_demo_seed_runs WHERE dataset_key=$1',['bms-demo-v2'])).rows[0].manifest.bookings;
+  const {DATASET,seedId,paymentFor}=await import('../scripts/demo-common.mjs');
+  const planned=(await query('booking','SELECT manifest FROM bms_demo_seed_runs WHERE dataset_key=$1',[DATASET])).rows[0].manifest.bookings;
   const completed=planned.filter(r=>r.state==='completed');
-  assert(planned.length>200,'a year on one truck');
+  assert(planned.length>=300,'at least 300 bookings even with one bookable truck');
   assert.equal((await query('booking','SELECT count(*)::int n FROM bookings')).rows[0].n,planned.length);
   assert.equal((await query('completion',"SELECT count(*)::int n FROM work_outcomes WHERE status='COMPLETED'")).rows[0].n,completed.length);
   assert(tokenRequests>0);
