@@ -298,3 +298,66 @@ model VmmsReconciliationState {
 
   @@map("vmms_reconciliation_states")
 }
+
+// Spec bms/0057: messages VRMS sent, one row per eventId (same rule as vmms_event_receipts).
+model VrmsEventReceipt {
+  eventId    String   @id @map("event_id") @db.Uuid
+  // repair-updates (route 10) or expedite-answers (route 12)
+  route      String   @db.VarChar(40)
+  bodyHash   String   @map("body_hash") @db.Char(64)
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(6)
+
+  @@map("vrms_event_receipts")
+}
+
+// BMS's copy of each VRMS repair ticket (route 10). Only a higher eventVersion replaces a row.
+model VrmsRepair {
+  repairTicketId     String    @id @map("repair_ticket_id") @db.Uuid
+  repairTicketNumber String    @map("repair_ticket_number") @db.VarChar(40)
+  vehicleId          String    @map("vehicle_id") @db.Uuid
+  plateNumber        String    @map("plate_number") @db.VarChar(40)
+  repairStatus       String    @map("repair_status") @db.VarChar(40)
+  repairStatusLabel  String    @map("repair_status_label") @db.VarChar(60)
+  reason             String    @db.Text
+  expectedReturnAt   DateTime? @map("expected_return_at") @db.Timestamptz(6)
+  changeReason       String    @map("change_reason") @db.VarChar(200)
+  eventVersion       Int       @map("event_version")
+  occurredAt         DateTime  @map("occurred_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  @@index([vehicleId])
+  @@index([repairStatus])
+  @@map("vrms_repairs")
+}
+
+// Expedite requests BMS sends VRMS (route 11) and VRMS's answers (route 12). The row is also the
+// outbox: sendStatus tracks delivery, decision tracks what VRMS said.
+model VrmsExpediteRequest {
+  requestId          String    @id @map("request_id") @db.Uuid
+  vehicleId          String    @map("vehicle_id") @db.Uuid
+  jobOrderNumber     String    @map("job_order_number") @db.VarChar(50)
+  bookingUuid        String    @map("booking_uuid") @db.Uuid
+  reason             String    @db.Text
+  neededBy           String?   @map("needed_by") @db.VarChar(10)
+  repairTicketId     String?   @map("repair_ticket_id") @db.Uuid
+  repairTicketNumber String?   @map("repair_ticket_number") @db.VarChar(40)
+  // PENDING, SENT or FAILED
+  sendStatus         String    @default("PENDING") @map("send_status") @db.VarChar(10)
+  attempts           Int       @default(0)
+  firstTriedAt       DateTime? @map("first_tried_at") @db.Timestamptz(6)
+  nextAttemptAt      DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lockedUntil        DateTime? @map("locked_until") @db.Timestamptz(6)
+  lastError          String?   @map("last_error") @db.VarChar(500)
+  // WAITING, ACCEPTED or DECLINED; null until VRMS has it
+  decision           String?   @db.VarChar(10)
+  decisionReason     String?   @map("decision_reason") @db.Text
+  priority           String?   @db.VarChar(20)
+  expectedReturnAt   DateTime? @map("expected_return_at") @db.Timestamptz(6)
+  decidedAt          DateTime? @map("decided_at") @db.Timestamptz(6)
+  requestedBy        String    @map("requested_by") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([sendStatus, nextAttemptAt])
+  @@index([vehicleId])
+  @@map("vrms_expedite_requests")
+}
