@@ -37,6 +37,7 @@ export class VmmsEventsService {
   async vehicleAvailability(dto: VehicleAvailabilityDto): Promise<EventAccepted> {
     const hash = bodyHash([dto.eventId, dto.eventVersion, dto.vmmsVehicleId, dto.vehiclePlate, dto.status, dto.occurredAt]);
     const answer = await this.once('vehicle-availability', dto.eventId, hash, (tx) => this.flowA.applyAvailability(tx, dto));
+    await this.flowA.syncAffectedBookingStatuses();
     if (!answer.duplicate) this.fleet.forgetCached();
     return answer;
   }
@@ -45,6 +46,7 @@ export class VmmsEventsService {
   async fleetChange(dto: FleetChangeDto): Promise<EventAccepted> {
     const hash = bodyHash([dto.eventId, dto.entityType, dto.entityId, dto.changeType, dto.occurredAt]);
     const answer = await this.once('fleet-changes', dto.eventId, hash, (tx) => this.flowA.applyFleetChange(tx, dto));
+    await this.flowA.syncAffectedBookingStatuses();
     if (!answer.duplicate) {
       this.fleet.forgetCached();
       this.logger.log(`VMMS ${dto.changeType} ${dto.entityType} ${dto.entityId}: the next fleet read goes to VMMS`);

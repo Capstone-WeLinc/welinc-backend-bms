@@ -96,7 +96,7 @@ export async function bookingDashboard(prisma: PrismaService, now = new Date()) 
  * end is required, so the answer can never be every booking ever.
  */
 /** Statuses a booking can still leave (not Completed or Cancelled): too few to need a date range (spec bms/0042). */
-const OPEN_STATUSES = ['For Plotting', 'For Verification', 'Assigned', 'Rescheduled', 'Discrepancy', 'For Correction', 'Confirmed', 'Scheduled'];
+const OPEN_STATUSES = ['For Plotting', 'For Verification', 'Assigned', 'Needs Reschedule', 'Rescheduled', 'Discrepancy', 'For Correction', 'Confirmed', 'Scheduled'];
 
 /**
  * Bookings with these statuses, within a date range. Spec bms/0042: the range may be left out when every

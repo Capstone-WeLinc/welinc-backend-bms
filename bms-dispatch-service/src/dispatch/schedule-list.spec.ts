@@ -18,7 +18,7 @@ describe('schedule list', () => {
     const fleet = { vehicles: async () => [], drivers: async () => [], helpers: async () => [] };
     const service = new DispatchService(prisma as never, bookings as never, fleet as never);
     const list = await service.schedules();
-    expect(bookings.search).toHaveBeenCalledWith({ statuses: ['For Plotting', 'Rescheduled', 'Assigned'], newestFirst: true });
+    expect(bookings.search).toHaveBeenCalledWith({ statuses: ['For Plotting', 'Rescheduled', 'Assigned', 'Needs Reschedule'], newestFirst: true });
     expect(prisma.dispatchAssignment.findMany).toHaveBeenCalledWith({ where: { bookingUuid: { in: [uuid(3), uuid(2), uuid(1)] }, state: 'CONFIRMED' } });
     expect(list.map((item) => [item.bookingNo, item.status])).toEqual([['BN-3', 'Assigned'], ['BN-2', 'Unassigned'], ['BN-1', 'Unassigned']]);
     expect(bookings.list).not.toHaveBeenCalled();

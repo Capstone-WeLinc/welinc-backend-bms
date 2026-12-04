@@ -22,7 +22,7 @@ function manilaToday() {
 }
 
 /** The booking statuses the schedule list shows. */
-const SCHEDULE_STATUSES = ['For Plotting', 'Rescheduled', 'Assigned'];
+const SCHEDULE_STATUSES = ['For Plotting', 'Rescheduled', 'Assigned', 'Needs Reschedule'];
 /** Operations' "Next 7 days" and the job orders shown on the dashboard (spec bms/0033). */
 const DASHBOARD_UPCOMING_DAYS = 7;
 const DASHBOARD_JOB_ORDERS = 5;
@@ -173,7 +173,7 @@ export class DispatchService {
     const assigned = assignment?.state === 'CONFIRMED';
     return {
       ...booking, amount: booking.amount === null ? null : Number(booking.amount),
-      bookingStatus: assigned ? 'Assigned' : booking.status,
+      bookingStatus: booking.status === 'Needs Reschedule' ? booking.status : assigned ? 'Assigned' : booking.status,
       status: assigned ? 'Assigned' : 'Unassigned',
       pickupTime: booking.preferredTime ?? '', dispatchTime: assignment?.dispatchTime ?? '',
       origin: booking.pickupAddress ?? 'Unknown pickup', destination: booking.deliveryAddress ?? 'Unknown delivery',
