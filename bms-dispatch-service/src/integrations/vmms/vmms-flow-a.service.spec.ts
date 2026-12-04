@@ -48,11 +48,16 @@ function harness(input: {
       findMany: jest.fn(async () => assignments),
     },
     dispatchJobOrder: {
-      updateMany: jest.fn(async ({ where, data }: { where: { bookingUuid: string; status: { not: string } }; data: { status: string } }) => {
-        const row = jobOrders.get(where.bookingUuid);
-        if (!row || row.status === where.status.not) return { count: 0 };
-        row.status = data.status;
-        return { count: 1 };
+      updateMany: jest.fn(async ({ where, data }: { where: { bookingUuid: string | { in: string[] }; status: { not: string } }; data: { status: string } }) => {
+        const bookingIds = typeof where.bookingUuid === 'string' ? [where.bookingUuid] : where.bookingUuid.in;
+        let count = 0;
+        for (const bookingId of bookingIds) {
+          const row = jobOrders.get(bookingId);
+          if (!row || row.status === where.status.not) continue;
+          row.status = data.status;
+          count += 1;
+        }
+        return { count };
       }),
     },
     vehicleDispatchProfile: {
@@ -321,10 +326,19 @@ describe('VMMS Flow A reconciliation', () => {
     },
   );
 
-  it('leaves statuses, impacts and notifications unchanged when the fresh A1 read fails', async () => {
+  it('syncs recorded impact statuses but does not change impact detection when the fresh A1 read fails', async () => {
     const bookingUuid = uuid();
     const h = harness({
-      assignments: [{ bookingUuid, vehicleId: repairTruck, serviceDate: addDays(today, 1) }],
+      jobOrders: [{ bookingUuid, status: 'Distributed' }],
+      impacts: [{
+        bookingUuid,
+        vehicleId: repairTruck,
+        plateNumber: 'REPAIR-1',
+        cause: 'UNDER_REPAIR',
+        serviceDate: addDays(today, 1),
+        windowEnd: addDays(today, 6),
+        reason: 'Truck REPAIR-1 is under repair in VMMS.',
+      }],
       snapshot: [],
     });
     h.fleet.freshFleetSnapshot.mockRejectedValue(new Error('VMMS offline'));
@@ -332,8 +346,10 @@ describe('VMMS Flow A reconciliation', () => {
     await expect(h.service.reconcileFleet('poll')).rejects.toThrow('VMMS offline');
 
     expect(h.statuses.size).toBe(0);
-    expect(h.impacts.size).toBe(0);
+    expect(h.impacts.size).toBe(1);
     expect(h.notices).toHaveLength(0);
+    expect(h.jobOrders.get(bookingUuid)?.status).toBe('Pending');
+    expect(h.bookingSync.markNeedsReschedule).toHaveBeenCalledWith([bookingUuid]);
     expect(h.state.get('fleet')).toMatchObject({ lastError: 'VMMS offline' });
   });
 

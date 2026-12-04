@@ -83,36 +83,40 @@ export class DispatchService {
   /** Repair legacy/interrupted Pending rows from their authoritative assignment without resending notices. */
   private async catchUpDistributions(only?: string[]) {
     if (only && !only.length) return;
-    // The assignment confirmation and job-order status are written in one Dispatch transaction.
-    // This idempotent join repairs legacy/interrupted rows in one database operation, without
-    // loading every order or making a Booking service request per row. A cancellation/reschedule
-    // releases the assignment and supersedes the order in the same Dispatch event transaction.
     if (typeof this.prisma.$executeRaw !== 'function') return;
-    if (only) {
-      await this.prisma.$executeRaw`
-        UPDATE dispatch_job_orders AS jo
-        SET status = 'Distributed', updated_at = NOW()
-        FROM dispatch_assignments AS da
-        WHERE jo.booking_uuid = da.booking_uuid
-          AND jo.booking_uuid = ANY(${only}::uuid[])
-          AND jo.status = 'Pending' AND jo.state = 'ACTIVE'
-          AND jo.service_date = da.service_date
-          AND da.state = 'CONFIRMED' AND cardinality(da.helper_ids) > 0 AND da.dispatch_time IS NOT NULL
-          AND (lower(da.delivery_type) = 'subcon' OR
-            (da.delivery_type IS NOT NULL AND da.driver_id IS NOT NULL AND da.vehicle_id IS NOT NULL AND da.garage IS NOT NULL))
-      `;
-      return;
-    }
+    // A Pending order attached to a reschedule status must stay Pending even after the
+    // temporary VMMS impact row clears. Check Booking's owning service before repairing it.
+    const candidates = await this.prisma.$queryRaw<Array<{ bookingUuid: string }>>`
+      SELECT jo.booking_uuid::text AS "bookingUuid"
+      FROM dispatch_job_orders AS jo
+      JOIN dispatch_assignments AS da ON jo.booking_uuid = da.booking_uuid
+      WHERE jo.status = 'Pending' AND jo.state = 'ACTIVE'
+        AND jo.service_date = da.service_date
+        AND da.state = 'CONFIRMED' AND cardinality(da.helper_ids) > 0 AND da.dispatch_time IS NOT NULL
+        AND (lower(da.delivery_type) = 'subcon' OR
+          (da.delivery_type IS NOT NULL AND da.driver_id IS NOT NULL AND da.vehicle_id IS NOT NULL AND da.garage IS NOT NULL))
+        AND NOT EXISTS (SELECT 1 FROM vmms_work_impacts AS wi WHERE wi.booking_uuid = jo.booking_uuid)
+        ${only ? Prisma.sql`AND jo.booking_uuid = ANY(${only}::uuid[])` : Prisma.empty}
+    `;
+    const candidateIds = [...new Set(candidates.map((item) => item.bookingUuid))];
+    if (!candidateIds.length) return;
+    const bookings = await this.bookings.byIds(candidateIds);
+    const eligibleIds = bookings
+      .filter((booking) => ['Assigned', 'Confirmed', 'Scheduled'].includes(booking.status))
+      .map((booking) => booking.id);
+    if (!eligibleIds.length) return;
     await this.prisma.$executeRaw`
       UPDATE dispatch_job_orders AS jo
       SET status = 'Distributed', updated_at = NOW()
       FROM dispatch_assignments AS da
       WHERE jo.booking_uuid = da.booking_uuid
+        AND jo.booking_uuid = ANY(${eligibleIds}::uuid[])
         AND jo.status = 'Pending' AND jo.state = 'ACTIVE'
         AND jo.service_date = da.service_date
         AND da.state = 'CONFIRMED' AND cardinality(da.helper_ids) > 0 AND da.dispatch_time IS NOT NULL
         AND (lower(da.delivery_type) = 'subcon' OR
           (da.delivery_type IS NOT NULL AND da.driver_id IS NOT NULL AND da.vehicle_id IS NOT NULL AND da.garage IS NOT NULL))
+        AND NOT EXISTS (SELECT 1 FROM vmms_work_impacts AS wi WHERE wi.booking_uuid = jo.booking_uuid)
     `;
   }
 

@@ -132,6 +132,8 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
   async reconcileFleet(source: 'startup' | 'poll' | 'daily') {
     const now = new Date();
     const today = manilaToday(now);
+    // Previously recorded impacts can still be synchronized when the VMMS fleet read is down.
+    await this.syncAffectedBookingStatuses();
     let snapshot: FleetVehicleSnapshot[];
     try {
       snapshot = await this.fleet.freshFleetSnapshot();
@@ -240,7 +242,15 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
   async syncAffectedBookingStatuses() {
     try {
       const impacts = await this.prisma.vmmsWorkImpact.findMany({ select: { bookingUuid: true } });
-      await this.bookings.markNeedsReschedule(impacts.map((impact) => impact.bookingUuid));
+      const bookingUuids = [...new Set(impacts.map((impact) => impact.bookingUuid))];
+      if (!bookingUuids.length) return;
+      await this.prisma.$transaction(async (tx) => {
+        await tx.dispatchJobOrder.updateMany({
+          where: { bookingUuid: { in: bookingUuids }, status: { not: 'Pending' } },
+          data: { status: 'Pending' },
+        });
+      });
+      await this.bookings.markNeedsReschedule(bookingUuids);
     } catch (error) {
       this.logger.error(`Could not sync Flow A booking statuses: ${error instanceof Error ? error.message : 'unknown error'}`);
     }
