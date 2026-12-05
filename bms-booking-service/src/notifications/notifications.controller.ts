@@ -18,7 +18,7 @@ function viewer(request: ViewerRequest): Viewer {
   };
 }
 
-/** The bell (spec bms/0021): every BMS role reads its own notifications; drivers and helpers from the mobile app later. */
+/** The bell uses role-or-user visibility; mobile's `mine` routes below require a direct user recipient. */
 @Controller('notifications')
 @UseGuards(BookingAuthGuard)
 @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS', 'DRIVER', 'HELPER')
@@ -27,6 +27,21 @@ export class NotificationsController {
 
   @Get()
   list(@Req() request: ViewerRequest) { return this.notifications.list(viewer(request)); }
+
+  @Get('mine')
+  @BmsRoles('DRIVER', 'HELPER')
+  listMine(@Req() request: ViewerRequest) { return this.notifications.listMine(viewer(request)); }
+
+  @Post('mine/read-all') @HttpCode(200)
+  @BmsRoles('DRIVER', 'HELPER')
+  readMineAll(@Req() request: ViewerRequest) { return this.notifications.markMineAllRead(viewer(request)); }
+
+  @Post('mine/:id/read') @HttpCode(200)
+  @BmsRoles('DRIVER', 'HELPER')
+  readMine(@Param('id') id: string, @Req() request: ViewerRequest) {
+    if (!UUID.test(id)) throw new BadRequestException('Invalid notification ID');
+    return this.notifications.markMineRead(id, viewer(request));
+  }
 
   @Post('read-all') @HttpCode(200)
   readAll(@Req() request: ViewerRequest) { return this.notifications.markAllRead(viewer(request)); }
