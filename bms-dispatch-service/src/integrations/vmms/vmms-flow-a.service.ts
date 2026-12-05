@@ -165,20 +165,22 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
 
         for (const vehicle of snapshot) {
           const previous = previousById.get(vehicle.id);
-          if (
-            previous?.status !== vehicle.status &&
-            (!previous || vehicle.availabilityVersion > previous.eventVersion)
-          ) changedVehicles.add(vehicle.id);
+          // Spec bms/0059: the fresh read wins whatever its version, except over a row written
+          // after this read began (an A2 that arrived meanwhile is newer).
+          if (previous?.status !== vehicle.status && !(previous && previous.updatedAt >= now)) {
+            changedVehicles.add(vehicle.id);
+          }
           await tx.$executeRaw`
             INSERT INTO "vmms_vehicle_statuses" ("vehicle_id", "plate_number", "status", "event_version", "occurred_at", "updated_at")
             VALUES (${vehicle.id}::uuid, ${vehicle.plateNumber}, ${vehicle.status}, ${vehicle.availabilityVersion}, ${new Date(vehicle.updatedAt)}, now())
             ON CONFLICT ("vehicle_id") DO UPDATE SET
               "plate_number" = EXCLUDED."plate_number",
               "status" = EXCLUDED."status",
-              "event_version" = EXCLUDED."event_version",
               "occurred_at" = EXCLUDED."occurred_at",
               "updated_at" = now()
-            WHERE "vmms_vehicle_statuses"."event_version" < EXCLUDED."event_version"`;
+            WHERE "vmms_vehicle_statuses"."updated_at" < ${now}
+              AND ("vmms_vehicle_statuses"."status" <> EXCLUDED."status"
+                OR "vmms_vehicle_statuses"."plate_number" <> EXCLUDED."plate_number")`;
         }
 
         const lifecycles = allVehicleIds.length

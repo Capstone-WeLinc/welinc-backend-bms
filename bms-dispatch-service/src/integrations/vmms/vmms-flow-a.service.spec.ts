@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { VmmsFlowAService } from './vmms-flow-a.service';
 
 type Assignment = { bookingUuid: string; vehicleId: string; serviceDate: string };
-type Status = { vehicleId: string; plateNumber: string; status: string; eventVersion: number; occurredAt: Date };
+type Status = { vehicleId: string; plateNumber: string; status: string; eventVersion: number; occurredAt: Date; updatedAt?: Date };
 
 function todayInManila() {
   return new Intl.DateTimeFormat('en-CA', {
@@ -36,12 +36,18 @@ function harness(input: {
   const state = new Map<string, Record<string, unknown>>();
   const tx = {
     $queryRaw: jest.fn(async () => [{ locked: true }]),
-    $executeRaw: jest.fn(async (_sql: TemplateStringsArray, ...values: unknown[]) => {
+    $executeRaw: jest.fn(async (sql: TemplateStringsArray, ...values: unknown[]) => {
       const [vehicleId, plateNumber, status, eventVersion, occurredAt] = values as [string, string, string, number, Date];
       const previous = statuses.get(vehicleId);
-      if (!previous || previous.eventVersion < eventVersion) {
-        statuses.set(vehicleId, { vehicleId, plateNumber, status, eventVersion, occurredAt });
-      }
+      const row = { vehicleId, plateNumber, status, eventVersion, occurredAt };
+      // The catch-up statement is guarded by time and keeps the version; A2's is guarded by version.
+      const readStartedAt = sql.join('').includes('"updated_at" <') ? (values[5] as Date) : undefined;
+      if (!previous) statuses.set(vehicleId, row);
+      else if (readStartedAt) {
+        if (!previous.updatedAt || previous.updatedAt < readStartedAt) {
+          statuses.set(vehicleId, { ...row, eventVersion: previous.eventVersion });
+        }
+      } else if (previous.eventVersion < eventVersion) statuses.set(vehicleId, row);
       return 1;
     }),
     dispatchAssignment: {
@@ -235,7 +241,10 @@ describe('VMMS Flow A reconciliation', () => {
     expect(h.bookingSync.markNeedsReschedule).toHaveBeenCalledWith([affected]);
   });
 
-  it('does not let a lower-version A1 snapshot overwrite a newer A2 status', async () => {
+  it.each([
+    ['takes the fresh status over a higher stored version, and keeps that version', new Date(0), 'AVAILABLE', false],
+    ['does not overwrite a status that arrived after the read began', new Date(Date.now() + 60_000), 'UNDER_REPAIR', true],
+  ])('%s', async (_name, storedAt, status, flagged) => {
     const bookingUuid = uuid();
     const h = harness({
       assignments: [{ bookingUuid, vehicleId: repairTruck, serviceDate: addDays(today, 1) }],
@@ -243,22 +252,17 @@ describe('VMMS Flow A reconciliation', () => {
         vehicleId: repairTruck,
         plateNumber: 'REPAIR-1',
         status: 'UNDER_REPAIR',
-        eventVersion: 3,
+        eventVersion: 5,
         occurredAt: new Date(),
+        updatedAt: storedAt,
       }],
-      snapshot: [{
-        id: repairTruck,
-        plateNumber: 'REPAIR-1',
-        status: 'AVAILABLE',
-        availabilityVersion: 2,
-        updatedAt,
-      }],
+      snapshot: [{ id: repairTruck, plateNumber: 'REPAIR-1', status: 'AVAILABLE', availabilityVersion: 0, updatedAt }],
     });
 
     await h.service.reconcileFleet('poll');
 
-    expect(h.statuses.get(repairTruck)).toMatchObject({ status: 'UNDER_REPAIR', eventVersion: 3 });
-    expect(h.impacts.has(bookingUuid)).toBe(true);
+    expect(h.statuses.get(repairTruck)).toMatchObject({ status, eventVersion: 5 });
+    expect(h.impacts.has(bookingUuid)).toBe(flagged);
   });
 
   it('uses a known expected-return date instead of the seven-day fallback', async () => {
