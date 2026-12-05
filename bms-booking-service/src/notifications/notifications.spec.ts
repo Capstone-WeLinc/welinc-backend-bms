@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { parseNotificationInput } from './notification-input';
-import { KEEP_DAYS, NotificationsService, toRows, visibleTo } from './notifications.service';
+import { addressedTo, KEEP_DAYS, NotificationsService, toRows, visibleTo } from './notifications.service';
 import { changeDecidedNotices, newBookingNotices } from './booking-notices';
 
 /** The bell's backend (spec bms/0021). */
@@ -40,6 +40,15 @@ describe('Who sees a notification', () => {
   it('hides what I caused myself, but keeps notifications nobody caused', () => {
     expect(where.AND).toEqual([{ OR: [{ actorId: null }, { actorId: { not: ME } }] }]);
   });
+
+  it('mobile inbox visibility requires this exact recipient and has no role-wide alternatives', () => {
+    const mine = addressedTo({ userId: ME, roles: ['DRIVER'] }, new Date('2026-11-27T00:00:00Z'));
+    expect(mine.recipientUserId).toBe(ME);
+    expect(mine.OR).toBeUndefined();
+    expect((mine.createdAt as { gte: Date }).gte.toISOString()).toBe(
+      new Date(Date.parse('2026-11-27T00:00:00Z') - KEEP_DAYS * 86_400_000).toISOString(),
+    );
+  });
 });
 
 describe('Reading notifications', () => {
@@ -66,6 +75,30 @@ describe('Reading notifications', () => {
     const { notifications, created } = service([{ id: 'n1' }, { id: 'n2' }]);
     expect(await notifications.markAllRead({ userId: ME, roles: ['ADMIN'] })).toEqual({ read: 2 });
     expect(created).toHaveLength(2);
+  });
+
+  it('cannot mark a role-targeted notice read through the personal-only route', async () => {
+    const { notifications, created } = service([]);
+    await expect(notifications.markMineRead('role-notice', { userId: ME, roles: ['DRIVER'] }))
+      .rejects.toThrow('Notification not found');
+    expect(created).toHaveLength(0);
+  });
+
+  it('marks read only personal notices in the mobile read-all operation', async () => {
+    const findMany = jest.fn(async () => [{ id: 'mine' }]);
+    const createMany = jest.fn(async () => ({ count: 1 }));
+    const prisma = {
+      notification: { findMany },
+      notificationRead: { createMany },
+    };
+    const notifications = new NotificationsService(prisma as never);
+    await expect(notifications.markMineAllRead({ userId: ME, roles: ['DRIVER'] })).resolves.toEqual({ read: 1 });
+    expect(findMany.mock.calls[0][0].where.recipientUserId).toBe(ME);
+    expect(findMany.mock.calls[0][0].where.OR).toBeUndefined();
+    expect(createMany).toHaveBeenCalledWith({
+      data: [{ notificationId: 'mine', userId: ME }],
+      skipDuplicates: true,
+    });
   });
 
   it('lists each notice with its booking, for the mobile app (spec bms/0023)', async () => {

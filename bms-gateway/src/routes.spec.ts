@@ -21,6 +21,9 @@ describe("BMS route ownership", () => {
     expect(route("/bms/crew-leave")).toEqual({ owner: "dispatch", path: "/crew-leave", public: false });
     expect(route("/bms/crew-leave/abc/withdraw")).toEqual({ owner: "dispatch", path: "/crew-leave/abc/withdraw", public: false });
     expect(route("/bms/crew-availability/self")).toEqual({ owner: "dispatch", path: "/crew-availability/self", public: false });
+    expect(route("/bms/crew-profile/self")).toEqual({ owner: "dispatch", path: "/crew-profile/self", public: false });
+    expect(route("/bms/crew-profile/admin/license-renewals")).toEqual({ owner: "dispatch", path: "/crew-profile/admin/license-renewals", public: false });
+    expect(route("/bms/crew-profile-x")).toBeNull();
     expect(route("/bms/crew-leave-x")).toBeNull();
     expect(route("/bms/internal/dispatch/crew-leave")).toBeNull();
   });

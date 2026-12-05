@@ -23,6 +23,15 @@ export function visibleTo(viewer: Viewer, now = new Date()): Prisma.Notification
   };
 }
 
+/** Mobile inbox notices are strictly addressed to the signed-in person, never to a role. */
+export function addressedTo(viewer: Viewer, now = new Date()): Prisma.NotificationWhereInput {
+  return {
+    createdAt: { gte: new Date(now.getTime() - KEEP_DAYS * 86_400_000) },
+    recipientUserId: viewer.userId,
+    AND: [{ OR: [{ actorId: null }, { actorId: { not: viewer.userId } }] }],
+  };
+}
+
 export function toRows(items: NotificationInput[]): Prisma.NotificationCreateManyInput[] {
   return items.map((item) => ({
     dedupeKey: item.dedupeKey,
@@ -79,7 +88,14 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async list(viewer: Viewer) {
-    const where = visibleTo(viewer);
+    return this.listWhere(visibleTo(viewer), viewer);
+  }
+
+  async listMine(viewer: Viewer) {
+    return this.listWhere(addressedTo(viewer), viewer);
+  }
+
+  private async listWhere(where: Prisma.NotificationWhereInput, viewer: Viewer) {
     const [rows, unread] = await Promise.all([
       this.prisma.notification.findMany({
         where, orderBy: { createdAt: 'desc' }, take: LIST_LIMIT,
@@ -108,9 +124,24 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
     return { read: true };
   }
 
+  async markMineRead(id: string, viewer: Viewer) {
+    const visible = await this.prisma.notification.findFirst({ where: { ...addressedTo(viewer), id }, select: { id: true } });
+    if (!visible) throw new NotFoundException('Notification not found');
+    await this.prisma.notificationRead.createMany({ data: [{ notificationId: id, userId: viewer.userId }], skipDuplicates: true });
+    return { read: true };
+  }
+
   async markAllRead(viewer: Viewer) {
+    return this.markAllWhere(visibleTo(viewer), viewer);
+  }
+
+  async markMineAllRead(viewer: Viewer) {
+    return this.markAllWhere(addressedTo(viewer), viewer);
+  }
+
+  private async markAllWhere(where: Prisma.NotificationWhereInput, viewer: Viewer) {
     const unread = await this.prisma.notification.findMany({
-      where: { ...visibleTo(viewer), reads: { none: { userId: viewer.userId } } }, select: { id: true },
+      where: { ...where, reads: { none: { userId: viewer.userId } } }, select: { id: true },
     });
     if (unread.length) {
       await this.prisma.notificationRead.createMany({
