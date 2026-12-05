@@ -182,7 +182,7 @@ export class VmmsFleetProvider implements FleetProvider {
         !vehicle.id ||
         !vehicle.plateNumber ||
         !Number.isInteger(vehicle.availabilityVersion) ||
-        vehicle.availabilityVersion < 1 ||
+        vehicle.availabilityVersion < 0 || // 0: never changed in VMMS
         !Number.isFinite(Date.parse(vehicle.updatedAt)) ||
         !["AVAILABLE", "UNDER_REPAIR", "UNDER_MAINTENANCE"].includes(vehicle.status)
       ) {
