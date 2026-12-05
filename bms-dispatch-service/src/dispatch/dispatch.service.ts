@@ -351,7 +351,8 @@ export class DispatchService {
     const assignedIds = assignments.map((item) => item.bookingUuid);
     const bookingRows = await this.bookings.byIds(assignedIds);
     const eligible = new Set(bookingRows
-      .filter((booking) => ELIGIBLE_JOB_ORDER_BOOKING_STATUSES.includes(booking.status))
+      // Spec bms/0062: the driver's post-service submission marks the booking Completed, so it stays ready.
+      .filter((booking) => booking.status === 'Completed' || ELIGIBLE_JOB_ORDER_BOOKING_STATUSES.includes(booking.status))
       .map((booking) => booking.id));
     return assignedIds.filter((id) => eligible.has(id));
   }
