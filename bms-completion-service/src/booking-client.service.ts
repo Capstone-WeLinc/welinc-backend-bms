@@ -10,6 +10,23 @@ export type BookingRecord = {
 
 export type BookingSummary = { id: string; bookingId: string; bookingNo: string | null; client: string; date: string; status: string; createdAt: string };
 
+/** Spec bms/0063: at most this many batches are with the booking service at once (staging's pool is 5). */
+export const BOOKING_BATCHES_AT_ONCE = 3;
+
+/** Spec bms/0063: runs one call per batch, a few at a time, and returns the answers in batch order. */
+async function inBatches<T>(batches: string[][], call: (batch: string[]) => Promise<T[]>): Promise<T[]> {
+  const answers: T[][] = new Array(batches.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < batches.length) {
+      const index = next++;
+      answers[index] = await call(batches[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(BOOKING_BATCHES_AT_ONCE, batches.length) }, worker));
+  return answers.flat();
+}
+
 @Injectable()
 export class BookingClient {
   private async request<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
@@ -25,7 +42,17 @@ export class BookingClient {
     } catch { throw new ServiceUnavailableException('Booking service unavailable'); }
     if (response.status === 409) throw new ConflictException(await response.text());
     if (response.status === 404) throw new NotFoundException('Booking not found');
-    if (!response.ok) throw new ServiceUnavailableException(`Booking service returned ${response.status}`);
+    if (!response.ok) {
+      // Spec bms/0063: keep booking's own reason, so the page's error says why (as dispatch's client does)
+      const text = await response.text().catch(() => '');
+      let message = text;
+      try {
+        const answer = JSON.parse(text) as { message?: unknown };
+        if (typeof answer.message === 'string') message = answer.message;
+      } catch { /* a plain-text upstream answer is kept as it is */ }
+      message = message.slice(0, 300);
+      throw new ServiceUnavailableException(`Booking service returned ${response.status}${message ? `: ${message}` : ''}`);
+    }
     return response.json() as Promise<T>;
   }
 
@@ -35,7 +62,7 @@ export class BookingClient {
     const unique = [...new Set(ids)];
     const batches: string[][] = [];
     for (let start = 0; start < unique.length; start += 500) batches.push(unique.slice(start, start + 500));
-    return (await Promise.all(batches.map((batch) => this.request<BookingRecord[]>('/internal/booking/by-ids', 'POST', { ids: batch })))).flat();
+    return inBatches(batches, (batch) => this.request<BookingRecord[]>('/internal/booking/by-ids', 'POST', { ids: batch }));
   }
   get(id: string) { return this.request<BookingRecord>(`/internal/booking/${encodeURIComponent(id)}`); }
   async resolve(idOrAlias: string) {
@@ -48,7 +75,7 @@ export class BookingClient {
     const unique = [...new Set(ids)];
     const batches: string[][] = [];
     for (let start = 0; start < unique.length; start += 500) batches.push(unique.slice(start, start + 500));
-    const rows = (await Promise.all(batches.map((batch) => this.request<BookingSummary[]>('/internal/booking/summaries', 'POST', { ids: batch })))).flat();
+    const rows = await inBatches(batches, (batch) => this.request<BookingSummary[]>('/internal/booking/summaries', 'POST', { ids: batch }));
     return rows.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   }
   /** Spec bms/0039: the protective materials catalog's active items and prices, for post-service add-ons. */
