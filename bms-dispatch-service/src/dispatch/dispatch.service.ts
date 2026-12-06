@@ -300,34 +300,6 @@ export class DispatchService {
     return this.formatSchedule(booking, assignment, { vehicles, drivers, helpers });
   }
 
-  async tracking(bookingUuid: string) {
-    requireUuid(bookingUuid);
-    const [assignment, jobOrder, drivers, vehicles, helpers] = await Promise.all([
-      this.prisma.dispatchAssignment.findUnique({ where: { bookingUuid } }),
-      this.prisma.dispatchJobOrder.findUnique({ where: { bookingUuid } }),
-      this.fleet.drivers(),
-      this.fleet.vehicles(),
-      this.fleet.helpers(),
-    ]);
-    const activeAssignment = assignment?.state === 'CONFIRMED' ? assignment : null;
-    const driver = activeAssignment ? drivers.find((item) => item.id === activeAssignment.driverId) : null;
-    const vehicle = activeAssignment ? vehicles.find((item) => item.id === activeAssignment.vehicleId) : null;
-    const assignedHelpers = activeAssignment
-      ? helpers.filter((item) => activeAssignment.helperIds.includes(item.id))
-      : [];
-    return {
-      assignment: activeAssignment ? {
-        updatedAt: activeAssignment.updatedAt.toISOString(),
-        driverAssigned: Boolean(activeAssignment.driverId),
-        driverName: driver?.fullName ?? (activeAssignment.deliveryType === 'Subcon' ? 'Subcontractor' : 'Assigned driver'),
-        driverContact: driver?.contact ?? '',
-        helperNames: assignedHelpers.map((helper) => helper.fullName),
-        vehicleLabel: vehicle ? `${vehicle.plateNumber} ${vehicle.alias ?? ''}`.trim() : activeAssignment.deliveryType === 'Subcon' ? 'Subcontractor truck' : 'Unavailable vehicle',
-      } : null,
-      jobOrder: jobOrder ? { status: jobOrder.status, updatedAt: jobOrder.updatedAt.toISOString() } : null,
-    };
-  }
-
   /** `only` limits the answer to those bookings (spec bms/0033), so a caller never gets the whole history. */
   async postServiceReadyBookingUuids(only?: string[]) {
     const today = manilaToday();

@@ -74,9 +74,9 @@ describe("BMS route ownership", () => {
     expect(route("/bms/auth/login")).toBeNull();
     expect(route("/bms/internal/audit")).toBeNull();
   });
-  it("preserves public signed webhook and customer tracking access", () => {
+  it("preserves public signed webhook access and has no customer tracking route", () => {
     expect(route("/bms/integrations/wix/bookings")?.public).toBe(true);
-    expect(route("/bms/public/tracking/example")?.public).toBe(true);
+    expect(route("/bms/public/tracking/example")).toBeNull();
     expect(route("/bms/integrations/wix/review")?.public).toBe(false);
   });
 });

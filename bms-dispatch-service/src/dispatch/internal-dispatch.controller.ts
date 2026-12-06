@@ -96,11 +96,6 @@ export class InternalDispatchController {
     this.authenticate(key);
     return { item: await this.prisma.dispatchAssignment.findUnique({ where: { bookingUuid } }) };
   }
-  @Get('tracking/:bookingUuid')
-  async tracking(@Param('bookingUuid') bookingUuid: string, @Headers('x-bms-service-key') key: string) {
-    this.authenticate(key);
-    return this.dispatch.tracking(bookingUuid);
-  }
   /**
    * The bookings a login works on as driver and as helper (spec bms/0022). Completion uses the
    * driver list to accept a post-service form only from the assigned driver.

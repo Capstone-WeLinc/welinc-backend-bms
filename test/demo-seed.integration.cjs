@@ -71,7 +71,7 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
  const endpoints={};for(const owner of Object.keys(owners))endpoints[owner]=`http://127.0.0.1:${await freePort()}`;
  const base={...process.env,NODE_ENV:'test',SEED_ALLOW:'',BMS_SEED_ANCHOR_DATE:'',DB_POOL_MAX:'2',
   AUTH_CLIENT_ID:'bms',AUTH_CLIENT_PRIVATE_KEY:clientKey,AUTH_ISSUER:upstream+'/auth',AUTH_JWKS_URL:upstream+'/auth/.well-known/jwks.json',AUTH_INTERNAL_URL:upstream,
-  VMMS_INTERNAL_URL:upstream,BMS_INTERNAL_SERVICE_KEY:'test-only-internal-key-not-a-real-secret-123',CUSTOMER_TRACKING_SECRET:'test-only-tracking-key-not-a-real-secret-123',
+  VMMS_INTERNAL_URL:upstream,BMS_INTERNAL_SERVICE_KEY:'test-only-internal-key-not-a-real-secret-123',
   BOOKING_API_URL:endpoints.booking,DISPATCH_API_URL:endpoints.dispatch,COMPLETION_API_URL:endpoints.completion,
   SMTP_HOST:'',SMTP_USER:'',SMTP_PASS:'',GROQ_API_KEY:'',CORS_ORIGINS:'',GOOGLE_MAPS_API_KEY:'',GOOGLE_GEOCODING_API_KEY:'',
  };

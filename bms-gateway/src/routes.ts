@@ -22,8 +22,6 @@ export function route(
   // VMMS: dispatch checks the service token, its scope and client `vrms` on every route under it.
   if (/^\/integrations\/(vmms|vrms)\/[^/]/.test(local))
     return { owner: "dispatch", path: local, public: true };
-  if (/^\/public\/tracking(\/|$)/.test(local))
-    return { owner: "booking", path: local, public: true };
   if (
     /^\/config\/(booking-services|services-offered|protective-materials)(\/|$)/.test(
       local,

@@ -1,4 +1,5 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+import { expandProtectiveMaterials } from './protective-materials-input';
 import { Equals, IsArray, IsBoolean, IsEmail, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 
 class AdditionalServiceDto {
@@ -44,7 +45,8 @@ export class CreateBookingDto {
   @IsOptional() @IsString() specialInstructions?: string;
   @IsOptional() @IsInt() @Min(1) estimatedItems?: number;
   @IsOptional() @IsArray() @IsString({ each: true }) servicesAvailed?: string[];
-  @IsOptional() @IsArray() @IsString({ each: true }) protectiveMaterials?: string[];
+  /** Names, or { id, name, unitPrice, quantity } lines from the booking form; stored as names repeated per unit (spec bms/0065). */
+  @IsOptional() @Transform(({ value }) => expandProtectiveMaterials(value)) @IsArray() @IsString({ each: true }) protectiveMaterials?: string[];
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => AdditionalServiceDto) additionalServicesAvailed?: AdditionalServiceDto[];
   @IsOptional() @IsBoolean() hasInsurance?: boolean;
   @IsOptional() @IsBoolean() permitRequired?: boolean;
