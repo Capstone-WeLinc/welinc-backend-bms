@@ -9,7 +9,6 @@ import { BookingController } from './booking/booking.controller';
 import { BookingService } from './booking/booking.service';
 import { CustomerNotificationService } from './booking/customer-notification.service';
 import { InternalBookingController } from './booking/internal-booking.controller';
-import { PublicTrackingController } from './booking/public-tracking.controller';
 import { BookingRouteService } from './booking/booking-route.service';
 import { ApprovalsService } from './booking/approvals.service';
 import { ApprovalsController } from './booking/approvals.controller';
@@ -23,7 +22,7 @@ import { NotificationsService } from './notifications/notifications.service';
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true, validate: raw => validateEnv({ ...raw, BMS_BOOKING_HOST: 'true' }) }), BmsAuthModule],
-  controllers: [HealthController, BookingController, ApprovalsController, InternalBookingController, PublicTrackingController, CatalogController, WelincWebhookController, AuditController, NotificationsController, InternalNotificationsController],
+  controllers: [HealthController, BookingController, ApprovalsController, InternalBookingController, CatalogController, WelincWebhookController, AuditController, NotificationsController, InternalNotificationsController],
   providers: [PrismaService, BookingAuthGuard, BookingService, ApprovalsService, CustomerNotificationService, BookingRouteService, CatalogService, WelincWebhookService, NotificationsService, AuditProvider],
 })
 export class AppModule {}

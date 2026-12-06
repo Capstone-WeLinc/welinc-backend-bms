@@ -5,7 +5,6 @@ import { bookingPage, type BookingPageQuery } from './booking-page';
 import { PrismaService } from '../prisma.service';
 import { CustomerNotificationService, type AssignedTeam } from './customer-notification.service';
 import { CreateBookingDto, UpdateBookingDto } from './booking.dto';
-import { verifyTrackingToken } from './tracking-token';
 import { nextBookingNumber } from './booking-number';
 import { bookingDashboard, searchBookings } from './booking-dashboard';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -344,59 +343,6 @@ export class BookingService {
       );
     }
     return updatedBooking;
-  }
-
-  async getCustomerTracking(id: string, token: string) {
-    let tokenIsValid = false;
-    try { tokenIsValid = verifyTrackingToken(id, token); } catch { /* Missing tracking secret is treated as an invalid link. */ }
-    if (!tokenIsValid) throw new NotFoundException('Tracking link is invalid or expired');
-    const booking = await this.prisma.booking.findUnique({ where: { id } });
-    if (!booking) throw new NotFoundException('Tracking link is invalid or expired');
-
-    let dispatch: { assignment?: Record<string, unknown> | null; jobOrder?: Record<string, unknown> | null } = {};
-    const key = process.env.BMS_INTERNAL_SERVICE_KEY;
-    const root = process.env.DISPATCH_API_URL || 'http://127.0.0.1:3022';
-    if (key && key.length >= 32) {
-      try {
-        const response = await fetch(new URL(`/internal/dispatch/tracking/${id}`, root), {
-          headers: { 'x-bms-service-key': key }, signal: AbortSignal.timeout(5000),
-        });
-        if (response.ok) dispatch = await response.json() as typeof dispatch;
-      } catch { /* Booking tracking remains available when dispatch is temporarily offline. */ }
-    }
-
-    const assignment = dispatch.assignment;
-    const helperNames = Array.isArray(assignment?.helperNames)
-      ? assignment.helperNames.filter((name): name is string => typeof name === 'string' && name.trim().length > 0)
-      : [];
-    const assigned = assignment?.driverAssigned === true && helperNames.length > 0;
-    const delivered = booking.status === 'Completed';
-    const cancelled = booking.status === 'Cancelled';
-    const confirmed = booking.status !== 'For Verification';
-    const assignmentTime = typeof assignment?.updatedAt === 'string' ? assignment.updatedAt : null;
-    const bookingTime = booking.createdAt.toISOString();
-    const timeline = [
-      { id: 'confirmed', title: 'Booking Confirmed', description: confirmed ? 'Your booking has been confirmed and scheduled.' : 'Your booking is waiting for confirmation.', state: confirmed ? 'complete' : 'current', timestamp: bookingTime },
-      { id: 'assigned', title: 'Team Assigned', description: assigned ? `Driver: ${String(assignment?.driverName || 'Assigned driver')}${assignment?.driverContact ? ` - Contact: ${String(assignment.driverContact)}` : ''} - Helper${helperNames.length > 1 ? 's' : ''}: ${helperNames.join(', ')}` : 'Your team will appear here once a driver and helper are assigned.', state: cancelled ? 'upcoming' : assigned ? 'complete' : confirmed ? 'current' : 'upcoming', timestamp: assigned ? assignmentTime : null },
-      { id: 'pickup', title: 'Pick-up in Progress', description: 'Updates will appear when dispatch begins.', state: 'upcoming', timestamp: null },
-      { id: 'transit', title: 'In Transit', description: delivered ? 'Your delivery has been completed.' : 'Your shipment will appear here after dispatch.', state: cancelled ? 'upcoming' : delivered ? 'complete' : 'upcoming', timestamp: null },
-      { id: 'delivery', title: 'Delivery', description: delivered ? 'Your booking has been completed.' : 'Delivery is not yet complete.', state: cancelled ? 'cancelled' : delivered ? 'complete' : 'upcoming', timestamp: delivered ? booking.updatedAt.toISOString() : null },
-    ];
-    const currentStatus = cancelled ? 'Cancelled' : delivered ? 'Delivered' : assigned ? 'Team Assigned' : confirmed ? 'Confirmed' : 'Pending Approval';
-    return {
-      bookingNo: booking.bookingNo,
-      client: booking.client,
-      service: booking.service,
-      date: booking.date,
-      status: currentStatus,
-      pickupAddress: booking.pickupAddress || booking.address || 'Not provided',
-      deliveryAddress: booking.deliveryAddress || booking.address || 'Not provided',
-      driver: assigned ? { name: String(assignment?.driverName || 'Assigned driver'), contact: String(assignment?.driverContact || '') } : null,
-      vehicle: assigned ? String(assignment?.vehicleLabel || '') : null,
-      supportEmail: process.env.CUSTOMER_SUPPORT_EMAIL || process.env.SMTP_USER || '',
-      timeline,
-      updatedAt: booking.updatedAt.toISOString(),
-    };
   }
 
   async command(id: string, input: Record<string, unknown>) {

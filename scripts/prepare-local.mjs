@@ -34,7 +34,7 @@ if (existsSync(legacyBooking)) {
       : source.replace(/\s*$/, "\n") + previous[0] + "\n";
   }
 }
-for (const name of ["BMS_INTERNAL_SERVICE_KEY", "CUSTOMER_TRACKING_SECRET"]) {
+for (const name of ["BMS_INTERNAL_SERVICE_KEY"]) {
   const pattern = new RegExp(`^${name}=(.*)$`, "m");
   const match = source.match(pattern);
   if (match && match[1].trim() && match[1].trim() !== '""') continue;
