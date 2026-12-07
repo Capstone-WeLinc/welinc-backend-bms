@@ -24,6 +24,16 @@ export const lastAffectedDate = (expectedReturnAt: Date | null, today: string) =
   expectedReturnAt ? manilaDate(expectedReturnAt) : addDays(today, UNKNOWN_RETURN_DAYS - 1);
 
 /** Spec bms/0066: true when a ticket the office was told about is now over. */
+/** A finished ticket put back into an open status (VRMS spec 0033). */
+export const reopened = (previousStatus: string | undefined, status: string) =>
+  previousStatus !== undefined && FINISHED.includes(previousStatus) && !FINISHED.includes(status);
+
+/** Spec bms/0068: a reopen gets its own notice keys; the first opening and the finishing keep theirs. */
+export const affectedKey = (ticketId: string, bookingUuid: string, role: string, reopenedAtVersion?: number) =>
+  `vrms.repair:${ticketId}:${bookingUuid}:${role}${reopenedAtVersion === undefined ? '' : `:reopened-v${reopenedAtVersion}`}`;
+export const finishedKey = (ticketId: string, bookingUuid: string, role: string, version: number) =>
+  `vrms.repair_finished:${ticketId}:${bookingUuid}:${role}:v${version}`;
+
 export const justFinished = (previousStatus: string | undefined, status: string) =>
   previousStatus !== undefined && !FINISHED.includes(previousStatus) && FINISHED.includes(status);
 
@@ -97,7 +107,7 @@ export class VrmsRepairsService {
         WHERE "vrms_repairs"."event_version" < EXCLUDED."event_version"`;
       if (!changed) return;
       await this.writeProfile(tx, dto.vmmsVehicleId);
-      if (!FINISHED.includes(dto.repairStatus)) await this.notifyAffected(tx, dto, expected);
+      if (!FINISHED.includes(dto.repairStatus)) await this.notifyAffected(tx, dto, expected, reopened(previous?.repairStatus, dto.repairStatus));
       if (previous && justFinished(previous.repairStatus, dto.repairStatus)) await this.notifyFinished(tx, dto, previous.expectedReturnAt);
     });
   }
@@ -191,8 +201,8 @@ export class VrmsRepairsService {
     await tx.vehicleDispatchProfile.upsert({ where: { vehicleId }, create: { vehicleId, ...data }, update: data });
   }
 
-  /** Once per ticket and booking: Operations and Customer Support hear which trips are affected. */
-  private async notifyAffected(tx: Tx, dto: RepairUpdateDto, expected: Date | null) {
+  /** Once per ticket and booking (again after a reopen): Operations and Customer Support hear which trips are affected. */
+  private async notifyAffected(tx: Tx, dto: RepairUpdateDto, expected: Date | null, isReopen: boolean) {
     const today = manilaDate();
     const assignments = await tx.dispatchAssignment.findMany({
       where: { vehicleId: dto.vmmsVehicleId, state: { in: OPEN_ASSIGNMENTS }, serviceDate: { gte: today, lte: lastAffectedDate(expected, today) } },
@@ -200,7 +210,7 @@ export class VrmsRepairsService {
     });
     const notices: NotificationInput[] = assignments.flatMap((assignment) =>
       (['OPERATIONS', 'CUSTOMER_SUPPORT'] as const).map((role) => ({
-        dedupeKey: `vrms.repair:${dto.repairTicketId}:${assignment.bookingUuid}:${role}`,
+        dedupeKey: affectedKey(dto.repairTicketId, assignment.bookingUuid, role, isReopen ? dto.eventVersion : undefined),
         role,
         kind: 'vrms.trip_affected',
         title: `Affected by repair ${dto.repairTicketNumber}`,
@@ -227,7 +237,7 @@ export class VrmsRepairsService {
     const notices: NotificationInput[] = tripsFreedByFinish(trips, previousExpected, others, today).flatMap((trip) => {
       const { title, message } = finishedWording(dto.repairStatus, dto.repairTicketNumber, dto.vehiclePlate, trip.serviceDate);
       return (['OPERATIONS', 'CUSTOMER_SUPPORT'] as const).map((role) => ({
-        dedupeKey: `vrms.repair_finished:${dto.repairTicketId}:${trip.bookingUuid}:${role}`,
+        dedupeKey: finishedKey(dto.repairTicketId, trip.bookingUuid, role, dto.eventVersion),
         role,
         kind: 'vrms.repair_finished',
         title,
