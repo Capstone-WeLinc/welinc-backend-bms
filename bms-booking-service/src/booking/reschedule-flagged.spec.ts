@@ -1,5 +1,7 @@
-﻿import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { ApprovalsService, rescheduleUpdate } from './approvals.service';
+import { BookingController } from './booking.controller';
 
 // Spec bms/0067: Customer Support moves a booking flagged Needs Reschedule, with no approval.
 
@@ -85,5 +87,12 @@ describe('direct reschedule of a flagged booking', () => {
     const { service, tx } = setup();
     tx.booking.updateMany.mockResolvedValueOnce({ count: 0 });
     await expect(service.rescheduleFlagged(id, { date: day(3) }, 'cs-user')).rejects.toBeInstanceOf(ConflictException);
+  });
+});
+
+describe('who may use the direct reschedule route', () => {
+  it('is Customer Support only: not Admin, not Operations', () => {
+    const roles = new Reflector().getAllAndOverride<string[]>('bmsRoles', [BookingController.prototype.rescheduleFlagged as never, BookingController]);
+    expect(roles).toEqual(['CUSTOMER_SUPPORT']);
   });
 });
