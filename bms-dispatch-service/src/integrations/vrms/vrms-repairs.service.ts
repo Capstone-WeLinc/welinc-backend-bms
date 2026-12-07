@@ -23,6 +23,24 @@ export const addDays = (date: string, days: number) =>
 export const lastAffectedDate = (expectedReturnAt: Date | null, today: string) =>
   expectedReturnAt ? manilaDate(expectedReturnAt) : addDays(today, UNKNOWN_RETURN_DAYS - 1);
 
+/** Spec bms/0066: true when a ticket the office was told about is now over. */
+export const justFinished = (previousStatus: string | undefined, status: string) =>
+  previousStatus !== undefined && !FINISHED.includes(previousStatus) && FINISHED.includes(status);
+
+/**
+ * Spec bms/0066: the trips the finished ticket had been flagging (judged by its previous expected
+ * date), except those another open ticket on the same truck still flags.
+ */
+export const tripsFreedByFinish = <T extends { serviceDate: string }>(
+  trips: T[], previousExpected: Date | null, others: { expectedReturnAt: Date | null }[], today: string,
+) => trips.filter((trip) => trip.serviceDate <= lastAffectedDate(previousExpected, today)
+  && !others.some((other) => trip.serviceDate <= lastAffectedDate(other.expectedReturnAt, today)));
+
+/** Spec bms/0066: CLOSED says the truck is back; CANCELLED only says it is no longer in repair. */
+export const finishedWording = (status: string, ticketNumber: string, plate: string, serviceDate: string) =>
+  status === 'CLOSED'
+    ? { title: `Repair finished: ${ticketNumber}`, message: `${serviceDate} \u2014 truck ${plate} is back. The repair finished.` }
+    : { title: `Repair cancelled: ${ticketNumber}`, message: `${serviceDate} \u2014 truck ${plate} is no longer in repair. The repair was cancelled.` };
 /**
  * Spec bms/0057: routes 9, 10 and 12, and what the office reads about repairs. BMS never writes
  * truck status: availability still comes from VMMS only.
@@ -63,6 +81,7 @@ export class VrmsRepairsService {
       dto.repairTicketNumber, dto.repairStatus, dto.repairStatusLabel, dto.reason, dto.expectedReturnAt, dto.changeReason, dto.occurredAt]);
     return this.once('repair-updates', dto.eventId, hash, async (tx) => {
       const expected = dto.expectedReturnAt ? new Date(dto.expectedReturnAt) : null;
+      const previous = await tx.vrmsRepair.findUnique({ where: { repairTicketId: dto.repairTicketId } });
       // One statement, so a late, older update can't undo a newer one
       const changed = await tx.$executeRaw`
         INSERT INTO "vrms_repairs" ("repair_ticket_id", "repair_ticket_number", "vehicle_id", "plate_number", "repair_status",
@@ -79,6 +98,7 @@ export class VrmsRepairsService {
       if (!changed) return;
       await this.writeProfile(tx, dto.vmmsVehicleId);
       if (!FINISHED.includes(dto.repairStatus)) await this.notifyAffected(tx, dto, expected);
+      if (previous && justFinished(previous.repairStatus, dto.repairStatus)) await this.notifyFinished(tx, dto, previous.expectedReturnAt);
     });
   }
 
@@ -191,6 +211,33 @@ export class VrmsRepairsService {
     await queueNotifications(tx, notices);
   }
 
+  /** Spec bms/0066: once per ticket and booking, the office hears the trips it was told about are clear. */
+  private async notifyFinished(tx: Tx, dto: RepairUpdateDto, previousExpected: Date | null) {
+    const today = manilaDate();
+    const [trips, others] = await Promise.all([
+      tx.dispatchAssignment.findMany({
+        where: { vehicleId: dto.vmmsVehicleId, state: { in: OPEN_ASSIGNMENTS }, serviceDate: { gte: today, lte: lastAffectedDate(previousExpected, today) } },
+        select: { bookingUuid: true, serviceDate: true },
+      }),
+      tx.vrmsRepair.findMany({
+        where: { vehicleId: dto.vmmsVehicleId, repairStatus: { notIn: FINISHED }, repairTicketId: { not: dto.repairTicketId } },
+        select: { expectedReturnAt: true },
+      }),
+    ]);
+    const notices: NotificationInput[] = tripsFreedByFinish(trips, previousExpected, others, today).flatMap((trip) => {
+      const { title, message } = finishedWording(dto.repairStatus, dto.repairTicketNumber, dto.vehiclePlate, trip.serviceDate);
+      return (['OPERATIONS', 'CUSTOMER_SUPPORT'] as const).map((role) => ({
+        dedupeKey: `vrms.repair_finished:${dto.repairTicketId}:${trip.bookingUuid}:${role}`,
+        role,
+        kind: 'vrms.repair_finished',
+        title,
+        message,
+        href: role === 'OPERATIONS' ? '/operations/scheduling' : '/cs/bookings',
+        bookingUuid: trip.bookingUuid,
+      }));
+    });
+    await queueNotifications(tx, notices);
+  }
   /** Runs `apply` once per eventId. The same id with another body or route answers 409. */
   private async once(route: Route, eventId: string, hash: string, apply: (tx: Tx) => Promise<void>) {
     const repeat = async () => {

@@ -16,6 +16,13 @@ export function retryDelayMs(attempts: number) {
   return Math.min(60 * 60_000, 60_000 * 2 ** Math.max(0, attempts - 1));
 }
 
+/** Spec bms/0067: how the email names the truck problem. Never a ticket number or any repair detail. */
+export function truckProblemWording(cause?: string | null) {
+  if (cause === 'UNDER_REPAIR') return 'under repair';
+  if (cause === 'UNDER_MAINTENANCE') return 'under maintenance';
+  return 'unavailable';
+}
+
 type BookingNotice = {
   id: string;
   bookingNo: string;
@@ -152,6 +159,18 @@ export class CustomerNotificationService implements OnModuleInit, OnModuleDestro
             nextStep: 'If anything below does not look right, simply reply to this email and we will correct it.',
           };
     await this.send(booking, content, `booking ${change}`);
+  }
+
+  /** Spec bms/0067: the booking was flagged because its truck is out. Asks the customer to reply with dates. */
+  async sendNeedsReschedule(booking: BookingNotice, cause?: string | null) {
+    await this.send(booking, {
+      subject: `We need to reschedule your booking (${booking.bookingNo})`,
+      preheader: `Booking ${booking.bookingNo} needs a new service date.`,
+      headline: 'We need to reschedule your booking',
+      status: { label: 'Needs a new date', tone: 'warning' },
+      paragraphs: [`The truck planned for your booking on ${this.formatDate(booking.date)} is ${truckProblemWording(cause)} and cannot make the trip. We are sorry for the inconvenience.`],
+      nextStep: 'Please reply to this email with the dates that suit you. Our team will set the new date and confirm it with you.',
+    }, 'booking needs reschedule');
   }
 
   /** Sent when a booking is first created: a confirmation with the booking summary. */

@@ -243,7 +243,7 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
   /** Called after the impact transaction commits; Booking owns its database and status. */
   async syncAffectedBookingStatuses() {
     try {
-      const impacts = await this.prisma.vmmsWorkImpact.findMany({ select: { bookingUuid: true } });
+      const impacts = await this.prisma.vmmsWorkImpact.findMany({ select: { bookingUuid: true, cause: true } });
       const bookingUuids = [...new Set(impacts.map((impact) => impact.bookingUuid))];
       if (!bookingUuids.length) return;
       await this.prisma.$transaction(async (tx) => {
@@ -252,7 +252,7 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
           data: { status: 'Pending' },
         });
       });
-      await this.bookings.markNeedsReschedule(bookingUuids);
+      await this.bookings.markNeedsReschedule(bookingUuids, Object.fromEntries(impacts.map((impact) => [impact.bookingUuid, impact.cause])));
     } catch (error) {
       this.logger.error(`Could not sync Flow A booking statuses: ${error instanceof Error ? error.message : 'unknown error'}`);
     }

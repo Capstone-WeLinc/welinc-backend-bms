@@ -8,7 +8,7 @@ import { fakeJwksFetch, signAccess, TEST_ISSUER, testSigner, type TestSigner } f
 import { ExpediteService, outcome, retryDelayMs } from './expedite.service';
 import { ExpediteAnswerDto, RepairUpdateDto } from './vrms.dto';
 import { VrmsIntegrationsController } from './vrms-integrations.controller';
-import { lastAffectedDate } from './vrms-repairs.service';
+import { finishedWording, justFinished, lastAffectedDate, tripsFreedByFinish } from './vrms-repairs.service';
 
 // Spec bms/0057: the shapes VRMS sends, the retry rule and the send order.
 
@@ -134,5 +134,46 @@ describe('sending expedite requests', () => {
     const missing = setup([row()], 404);
     await missing.service.flush(now);
     expect(missing.writes.at(-1)).toMatchObject({ sendStatus: 'FAILED' });
+  });
+});
+
+describe('repair finished notice (spec bms/0066)', () => {
+  const trip = (serviceDate: string) => ({ bookingUuid: randomUUID(), serviceDate });
+  const dates = (trips: { serviceDate: string }[]) => trips.map((item) => item.serviceDate);
+
+  it('only fires when an open ticket becomes finished', () => {
+    expect(justFinished('IN_PROGRESS', 'CLOSED')).toBe(true);
+    expect(justFinished('ON_HOLD', 'CANCELLED')).toBe(true);
+    expect(justFinished(undefined, 'CLOSED')).toBe(false); // first message already finished: nobody was told
+    expect(justFinished('CLOSED', 'CLOSED')).toBe(false);
+    expect(justFinished('CANCELLED', 'CLOSED')).toBe(false);
+    expect(justFinished('OPEN', 'IN_PROGRESS')).toBe(false);
+  });
+
+  it('frees the trips the ticket was flagging, by its previous expected date', () => {
+    const trips = [trip('2026-12-07'), trip('2026-12-09'), trip('2026-12-12')];
+    expect(dates(tripsFreedByFinish(trips, new Date('2026-12-09T03:00:00Z'), [], '2026-12-07'))).toEqual(['2026-12-07', '2026-12-09']);
+  });
+
+  it('uses the 7 day window when the ticket had no expected date', () => {
+    const trips = [trip('2026-12-07'), trip('2026-12-13'), trip('2026-12-14')];
+    expect(dates(tripsFreedByFinish(trips, null, [], '2026-12-07'))).toEqual(['2026-12-07', '2026-12-13']);
+  });
+
+  it('keeps back trips another open ticket on the truck still flags', () => {
+    const trips = [trip('2026-12-07'), trip('2026-12-09'), trip('2026-12-12')];
+    const other = [{ expectedReturnAt: new Date('2026-12-08T03:00:00Z') }];
+    expect(dates(tripsFreedByFinish(trips, new Date('2026-12-12T03:00:00Z'), other, '2026-12-07'))).toEqual(['2026-12-09', '2026-12-12']);
+  });
+
+  it('frees nothing when there are no trips', () => {
+    expect(tripsFreedByFinish([], null, [], '2026-12-07')).toEqual([]);
+  });
+
+  it('says the truck is back only for a closed ticket', () => {
+    expect(finishedWording('CLOSED', 'REP-1', 'NBC 1', '2026-12-08')).toEqual({
+      title: 'Repair finished: REP-1', message: '2026-12-08 \u2014 truck NBC 1 is back. The repair finished.' });
+    expect(finishedWording('CANCELLED', 'REP-1', 'NBC 1', '2026-12-08')).toEqual({
+      title: 'Repair cancelled: REP-1', message: '2026-12-08 \u2014 truck NBC 1 is no longer in repair. The repair was cancelled.' });
   });
 });
