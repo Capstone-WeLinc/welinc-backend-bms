@@ -822,6 +822,7 @@ export class DispatchService {
 
   async generateJobOrder(bookingIdAlias: string) {
     const booking = (await this.bookings.list()).find((item) => item.bookingId === bookingIdAlias || item.id === bookingIdAlias);
+    if (booking?.status === 'Needs Reschedule') throw new ConflictException('Booking needs to be rescheduled before it can receive a Job Order');
     if (!booking || booking.status !== 'Assigned') throw new ConflictException('Only assigned bookings can have a job order');
     const assignment = await this.prisma.dispatchAssignment.findUnique({ where: { bookingUuid: booking.id } });
     if (assignment?.state !== 'CONFIRMED' || !hasRequiredCrew(assignment) ||

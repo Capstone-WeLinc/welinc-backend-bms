@@ -37,6 +37,10 @@ export const AUDIT_RULES: AuditRule[] = [
     },
   },
   {
+    method: 'POST', pattern: new RegExp(`^/booking/${ID}/reschedule-flagged$`), label: (ctx) =>
+      withRef('Rescheduled booking flagged for a truck problem', bookingRef(ctx)),
+  },
+  {
     method: 'POST', pattern: new RegExp(`^/booking/${ID}/change-requests$`), label: (ctx) =>
       withRef(ctx.body.type === 'cancel' ? 'Requested booking cancellation' : 'Requested booking reschedule', bookingRef(ctx)),
   },

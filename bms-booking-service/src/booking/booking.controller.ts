@@ -55,6 +55,13 @@ export class BookingController {
     return this.approvals.submitChange(id, input, actor(request));
   }
 
+  /** Spec bms/0067: a booking flagged Needs Reschedule is moved by Customer Support or Admin with no approval. */
+  @Post(':id/reschedule-flagged')
+  @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
+  rescheduleFlagged(@Param('id') id: string, @Body() input: Record<string, unknown>, @Req() request: ActorRequest) {
+    return this.approvals.rescheduleFlagged(id, input, actor(request));
+  }
+
   @Post()
   @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
   create(@Body() input: CreateBookingDto, @Req() request: ActorRequest) { return this.bookings.create(input, actor(request)); }

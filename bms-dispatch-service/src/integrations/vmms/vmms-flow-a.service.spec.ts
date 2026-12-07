@@ -136,7 +136,7 @@ function harness(input: {
       upsert: tx.vmmsReconciliationState.upsert,
       findUnique: tx.vmmsReconciliationState.findUnique,
     },
-    vmmsWorkImpact: { findMany: jest.fn(async () => [...impacts.values()].map(({ bookingUuid }) => ({ bookingUuid }))) },
+    vmmsWorkImpact: { findMany: jest.fn(async () => [...impacts.values()].map(({ bookingUuid, cause }) => ({ bookingUuid, cause }))) },
   };
   const fleet = { freshFleetSnapshot: jest.fn(async () => input.snapshot ?? []) };
   const service = new VmmsFlowAService(prisma as never, fleet as never, bookingSync as never);
@@ -238,7 +238,8 @@ describe('VMMS Flow A reconciliation', () => {
 
     expect(h.jobOrders.get(affected)?.status).toBe('Pending');
     expect(h.jobOrders.get(unaffected)?.status).toBe('Distributed');
-    expect(h.bookingSync.markNeedsReschedule).toHaveBeenCalledWith([affected]);
+    // Spec bms/0067: the cause goes along, so the customer's email can name it
+    expect(h.bookingSync.markNeedsReschedule).toHaveBeenCalledWith([affected], { [affected]: 'UNDER_REPAIR' });
   });
 
   it.each([
@@ -353,7 +354,7 @@ describe('VMMS Flow A reconciliation', () => {
     expect(h.impacts.size).toBe(1);
     expect(h.notices).toHaveLength(0);
     expect(h.jobOrders.get(bookingUuid)?.status).toBe('Pending');
-    expect(h.bookingSync.markNeedsReschedule).toHaveBeenCalledWith([bookingUuid]);
+    expect(h.bookingSync.markNeedsReschedule).toHaveBeenCalledWith([bookingUuid], { [bookingUuid]: 'UNDER_REPAIR' });
     expect(h.state.get('fleet')).toMatchObject({ lastError: 'VMMS offline' });
   });
 

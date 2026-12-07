@@ -147,16 +147,30 @@ export class BookingService {
   }
 
   /** Internal Flow A synchronization; never sends customer notices or invokes booking workflows. */
-  async markNeedsReschedule(ids: unknown) {
+  async markNeedsReschedule(ids: unknown, causes?: unknown) {
     if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && uuid(id))) {
       throw new BadRequestException('ids must be up to 1000 booking UUIDs');
     }
     if (!ids.length) return { updated: 0 };
-    const result = await this.prisma.booking.updateMany({
-      where: { id: { in: [...new Set(ids as string[])] }, status: { in: ['Assigned', 'Confirmed', 'Scheduled'] } },
-      data: { status: 'Needs Reschedule', version: { increment: 1 } },
-    });
+    const unique = [...new Set(ids as string[])];
+    const eligible = { id: { in: unique }, status: { in: ['Assigned', 'Confirmed', 'Scheduled'] } };
+    // Only the bookings flagged by this call; one already flagged is not in this list, so it is never emailed twice
+    const flipping = (await this.prisma.booking.findMany({ where: eligible, select: { id: true } })).map((item) => item.id);
+    const result = await this.prisma.booking.updateMany({ where: { ...eligible, id: { in: flipping } }, data: { status: 'Needs Reschedule', version: { increment: 1 } } });
+    if (result.count) await this.emailFlagged(flipping, causes);
     return { updated: result.count };
+  }
+
+  /** Spec bms/0067: tells each customer once. A failed email never undoes the flag. */
+  private async emailFlagged(ids: string[], causes: unknown) {
+    const reasons = causes && typeof causes === 'object' && !Array.isArray(causes) ? causes as Record<string, unknown> : {};
+    const flagged = await this.prisma.booking.findMany({ where: { id: { in: ids }, status: 'Needs Reschedule' } });
+    for (const booking of flagged) {
+      try {
+        const cause = reasons[booking.id];
+        await this.customerNotifications.sendNeedsReschedule(booking, typeof cause === 'string' ? cause : null);
+      } catch { /* the customer email queue retries; the flag stays */ }
+    }
   }
 
   private async createRecord(tx: Prisma.TransactionClient, input: CreateBookingDto, status: string) {

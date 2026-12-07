@@ -1,5 +1,5 @@
 import {
-  BadRequestException, ConflictException, ForbiddenException, Injectable,
+  BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException,
   OnModuleDestroy, OnModuleInit, ServiceUnavailableException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
@@ -40,6 +40,16 @@ function isCalendarDate(value: unknown): value is string {
   const parsed = new Date(`${value}T00:00:00Z`);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
+
+/** Today in Manila, as a calendar date. */
+const todayInManila = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+
+/**
+ * What a reschedule does to the booking row. Shared by an Admin approving a request and by Customer
+ * Support moving a booking flagged "Needs Reschedule" (spec bms/0067).
+ */
+export const rescheduleUpdate = (date: string): Prisma.BookingUpdateManyMutationInput =>
+  ({ date, status: 'Rescheduled', operationalHold: false, assignmentReference: null, version: { increment: 1 } });
 
 @Injectable()
 export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
@@ -171,20 +181,13 @@ export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
     if (!response.ok) throw new Error(`Dispatch service returned ${response.status}`);
   }
 
-  async submitChange(bookingId: string, input: Record<string, unknown>, actor: string) {
-    const type = String(input.type ?? '') as ChangeType;
-    if (!APPROVAL_CHANGE_TYPES.includes(type)) throw new BadRequestException('Unsupported booking change type');
-    const reason = String(input.reason ?? '').trim();
-    if (type === 'cancel' && !reason) throw new BadRequestException('Cancellation reason is required');
-    if (reason.length > 500) throw new BadRequestException('Reason must be 500 characters or fewer');
-    const booking = await this.prisma.booking.findUnique({ where: { id: bookingId } });
-    if (!booking) throw new ConflictException('Booking not found');
-    if (!ACTIVE_CHANGE_STATUSES.has(booking.status)) throw new ConflictException('This booking cannot be changed in its current status');
+  /** A trip Operations has already sent to its crew can't be changed. */
+  private async assertNotDistributed(bookingId: string, unsaved: string) {
     const dispatchKey = process.env.BMS_INTERNAL_SERVICE_KEY;
     if (!dispatchKey || dispatchKey.length < 32) throw new ServiceUnavailableException('Internal BMS service authentication is not configured');
     const dispatchRoot = process.env.DISPATCH_API_URL || 'http://127.0.0.1:3022';
     try {
-      const check = await fetch(new URL(`/internal/dispatch/booking-state/${booking.id}`, dispatchRoot), {
+      const check = await fetch(new URL(`/internal/dispatch/booking-state/${bookingId}`, dispatchRoot), {
         headers: { 'x-bms-service-key': dispatchKey }, signal: AbortSignal.timeout(5000),
       });
       if (check.ok) {
@@ -195,8 +198,61 @@ export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
       }
     } catch (error) {
       if (error instanceof ConflictException || error instanceof ServiceUnavailableException) throw error;
-      throw new ServiceUnavailableException('Dispatch service is unavailable; the change request was not saved');
+      throw new ServiceUnavailableException(`Dispatch service is unavailable; ${unsaved}`);
     }
+  }
+
+  /**
+   * Spec bms/0067: Customer Support (or an Admin) moves a booking flagged "Needs Reschedule" to a new date
+   * with no approval, because the company's own truck problem caused the change. Every other booking
+   * still goes through submitChange. Has the same effects as an approved reschedule.
+   */
+  async rescheduleFlagged(id: string, input: Record<string, unknown>, actor: string) {
+    const reason = String(input.reason ?? '').trim();
+    if (reason.length > 500) throw new BadRequestException('Reason must be 500 characters or fewer');
+    if (!isCalendarDate(input.date)) throw new BadRequestException('Choose a new valid booking date');
+    const date = input.date;
+    if (date < todayInManila()) throw new BadRequestException('Choose today or a later date');
+    const booking = await this.prisma.booking.findUnique({ where: { id } });
+    if (!booking) throw new NotFoundException('Booking not found');
+    if (booking.status !== 'Needs Reschedule') {
+      throw new ConflictException('Only a booking that needs rescheduling can be moved directly. Send a reschedule request instead.');
+    }
+    if (date === booking.date) throw new BadRequestException('Choose a new valid booking date');
+    const pending = await this.prisma.bookingChangeRequest.findFirst({ where: { bookingUuid: id, status: 'Pending' }, select: { id: true } });
+    if (pending) throw new ConflictException('This booking has a pending reschedule or cancellation request');
+    await this.assertNotDistributed(id, 'the booking was not rescheduled');
+    const saved = await this.prisma.$transaction(async (tx) => {
+      const changed = await tx.booking.updateMany({ where: { id, version: booking.version, status: 'Needs Reschedule' }, data: rescheduleUpdate(date) });
+      if (changed.count !== 1) throw new ConflictException('Booking changed while this was being applied; try again');
+      await tx.approvalAuditEvent.create({ data: {
+        itemType: 'booking', itemId: id, actorId: actor, action: 'rescheduled_direct',
+        reason: JSON.stringify({ from: booking.date, to: date, reason }).slice(0, 500),
+      } });
+      const after = await tx.booking.findUniqueOrThrow({ where: { id } });
+      await this.notifications.add(tx, rescheduledNotices(after, actor));
+      await tx.approvalOutbox.create({ data: {
+        eventType: 'BOOKING_RESCHEDULE_APPROVED', aggregateId: id,
+        payload: { bookingUuid: id, bookingNo: after.bookingNo, type: 'reschedule', requestedBy: actor, decidedBy: actor, reason: reason || 'Truck problem', needsUpdate: false } as Prisma.InputJsonValue,
+      } });
+      return after;
+    });
+    await this.customerNotifications.sendBookingUpdate({ ...saved, email: booking.email }, 'rescheduled', booking.date);
+    void this.flushOutbox();
+    return saved;
+  }
+
+  async submitChange(bookingId: string, input: Record<string, unknown>, actor: string) {
+    const type = String(input.type ?? '') as ChangeType;
+    if (!APPROVAL_CHANGE_TYPES.includes(type)) throw new BadRequestException('Unsupported booking change type');
+    const reason = String(input.reason ?? '').trim();
+    if (type === 'cancel' && !reason) throw new BadRequestException('Cancellation reason is required');
+    if (reason.length > 500) throw new BadRequestException('Reason must be 500 characters or fewer');
+    const booking = await this.prisma.booking.findUnique({ where: { id: bookingId } });
+    if (!booking) throw new ConflictException('Booking not found');
+    if (!ACTIVE_CHANGE_STATUSES.has(booking.status)) throw new ConflictException('This booking cannot be changed in its current status');
+    await this.assertNotDistributed(booking.id, 'the change request was not saved');
+
 
     let before: Record<string, unknown> = {};
     let after: Record<string, unknown> = {};
@@ -427,7 +483,7 @@ export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
       if (pending.count !== 1) throw new ConflictException('This approval item has already been decided');
 
       const updateData: Prisma.BookingUpdateManyMutationInput = request.type === 'reschedule'
-        ? { date: String(after.date), status: 'Rescheduled', operationalHold: false, assignmentReference: null, version: { increment: 1 } }
+        ? rescheduleUpdate(String(after.date))
         : { status: 'Cancelled', operationalHold: false, assignmentReference: null, version: { increment: 1 } };
       const changed = await tx.booking.updateMany({ where: { id: current.id, version: current.version }, data: updateData });
       if (changed.count !== 1) throw new ConflictException('Booking changed since this request; ask CS to submit again');
