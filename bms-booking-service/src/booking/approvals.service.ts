@@ -203,7 +203,7 @@ export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Spec bms/0067: Customer Support (or an Admin) moves a booking flagged "Needs Reschedule" to a new date
+   * Spec bms/0067: Customer Support moves a booking flagged "Needs Reschedule" to a new date
    * with no approval, because the company's own truck problem caused the change. Every other booking
    * still goes through submitChange. Has the same effects as an approved reschedule.
    */
