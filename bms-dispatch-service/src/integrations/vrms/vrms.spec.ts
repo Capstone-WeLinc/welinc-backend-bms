@@ -8,7 +8,7 @@ import { fakeJwksFetch, signAccess, TEST_ISSUER, testSigner, type TestSigner } f
 import { ExpediteService, outcome, retryDelayMs } from './expedite.service';
 import { ExpediteAnswerDto, RepairUpdateDto } from './vrms.dto';
 import { VrmsIntegrationsController } from './vrms-integrations.controller';
-import { finishedWording, justFinished, lastAffectedDate, tripsFreedByFinish } from './vrms-repairs.service';
+import { affectedKey, finishedKey, finishedWording, justFinished, reopened, lastAffectedDate, tripsFreedByFinish } from './vrms-repairs.service';
 
 // Spec bms/0057: the shapes VRMS sends, the retry rule and the send order.
 
@@ -175,5 +175,19 @@ describe('repair finished notice (spec bms/0066)', () => {
       title: 'Repair finished: REP-1', message: '2026-12-08 \u2014 truck NBC 1 is back. The repair finished.' });
     expect(finishedWording('CANCELLED', 'REP-1', 'NBC 1', '2026-12-08')).toEqual({
       title: 'Repair cancelled: REP-1', message: '2026-12-08 \u2014 truck NBC 1 is no longer in repair. The repair was cancelled.' });
+  });
+});
+describe('a reopened ticket (spec bms/0068)', () => {
+  it('knows a finished ticket put back into an open status', () => {
+    expect(reopened('CLOSED', 'IN_PROGRESS')).toBe(true);
+    expect(reopened('CANCELLED', 'OPEN')).toBe(true);
+    expect(reopened('IN_PROGRESS', 'ON_HOLD')).toBe(false);
+    expect(reopened('IN_PROGRESS', 'CLOSED')).toBe(false);
+    expect(reopened(undefined, 'OPEN')).toBe(false);
+  });
+  it('keeps the first notice key, and gives a reopen and each finish their own', () => {
+    expect(affectedKey('t', 'b', 'OPERATIONS')).toBe('vrms.repair:t:b:OPERATIONS');
+    expect(affectedKey('t', 'b', 'OPERATIONS', 3)).not.toBe(affectedKey('t', 'b', 'OPERATIONS'));
+    expect(finishedKey('t', 'b', 'OPERATIONS', 2)).not.toBe(finishedKey('t', 'b', 'OPERATIONS', 4));
   });
 });
