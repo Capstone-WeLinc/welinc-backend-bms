@@ -45,6 +45,17 @@ export class BookingController {
   @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
   dashboard() { return this.bookings.dashboard(); }
 
+  // Spec bms/0071: before `:id`
+  @Get('duplicates')
+  @BmsRoles('ADMIN', 'OPERATIONS', 'CUSTOMER_SUPPORT')
+  duplicates() { return this.bookings.duplicates(); }
+
+  @Post(':id/not-duplicate')
+  @BmsRoles('CUSTOMER_SUPPORT')
+  notDuplicate(@Param('id') id: string, @Body() input: Record<string, unknown>, @Req() request: ActorRequest) {
+    return this.bookings.dismissDuplicate(id, input.otherId, actor(request));
+  }
+
   @Get(':id')
   @BmsRoles('ADMIN', 'OPERATIONS', 'CUSTOMER_SUPPORT')
   get(@Param('id') id: string) { return this.bookings.get(id); }

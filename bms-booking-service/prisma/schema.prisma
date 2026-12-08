@@ -61,6 +61,17 @@ model Booking {
   @@map("bookings")
 }
 
+/// Spec bms/0071: a pair Customer Support marked "not a duplicate"
+model BookingDuplicateDismissal {
+  bookingA    String   @map("booking_a") @db.Uuid
+  bookingB    String   @map("booking_b") @db.Uuid
+  dismissedBy String   @map("dismissed_by") @db.VarChar(100)
+  dismissedAt DateTime @default(now()) @map("dismissed_at") @db.Timestamptz(6)
+
+  @@id([bookingA, bookingB])
+  @@map("booking_duplicate_dismissals")
+}
+
 model BookingChangeRequest {
   id              String   @id @default(uuid()) @db.Uuid
   bookingUuid     String   @map("booking_uuid") @db.Uuid
