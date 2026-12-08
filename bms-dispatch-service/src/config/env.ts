@@ -61,7 +61,7 @@ export function validateEnv(
   const checklistStatus = raw.BMS_PRE_TRIP_CHECKLIST_STATUS;
   if (checklistStatus !== undefined && checklistStatus !== "DRAFT" && checklistStatus !== "ACTIVE")
     invalid.push("BMS_PRE_TRIP_CHECKLIST_STATUS");
-  result.BMS_PRE_TRIP_CHECKLIST_STATUS = checklistStatus === "ACTIVE" ? "ACTIVE" : "DRAFT";
+  result.BMS_PRE_TRIP_CHECKLIST_STATUS = checklistStatus === "DRAFT" ? "DRAFT" : "ACTIVE";
   if (
     !Number.isInteger(result.TRUST_PROXY_HOPS) ||
     result.TRUST_PROXY_HOPS < 0 ||

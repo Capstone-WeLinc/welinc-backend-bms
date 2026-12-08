@@ -4,8 +4,8 @@ export type PreTripChecklistItem = {
 };
 
 export const PRE_TRIP_CHECKLIST = {
-  version: 'bms-pretrip-v1-draft',
-  status: process.env.BMS_PRE_TRIP_CHECKLIST_STATUS === 'ACTIVE' ? 'ACTIVE' as const : 'DRAFT' as const,
+  version: 'bms-pretrip-v1',
+  status: process.env.BMS_PRE_TRIP_CHECKLIST_STATUS === 'DRAFT' ? 'DRAFT' as const : 'ACTIVE' as const,
   items: [
     { code: 'TIRES_VISIBLE_CONDITION', description: 'Look for visibly flat, damaged, bulging, or unusually worn tires. Do not crawl under the vehicle or attempt repairs.' },
     { code: 'WHEELS_VISIBLE_CONDITION', description: 'Look for visibly missing or displaced wheel fasteners or obvious wheel damage. Do not tighten or remove components.' },
