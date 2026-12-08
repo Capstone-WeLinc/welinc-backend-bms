@@ -8,7 +8,9 @@ import { CreateBookingDto, UpdateBookingDto } from './booking.dto';
 import { nextBookingNumber } from './booking-number';
 import { bookingDashboard, searchBookings } from './booking-dashboard';
 import { NotificationsService } from '../notifications/notifications.service';
-import { cancelledNotices, newBookingNotices, rescheduledNotices } from '../notifications/booking-notices';
+import { cancelledNotices, duplicateNotices, newBookingNotices, rescheduledNotices } from '../notifications/booking-notices';
+import { duplicatesById, isDuplicate, pairKey } from './duplicates';
+import { duplicateCandidates, findDuplicates } from './duplicate-queries';
 
 function calendarDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -218,10 +220,32 @@ export class BookingService {
         itemType: 'booking', itemId: booking.id, actorId: actor, action: 'created',
       } });
       await this.notifications.add(tx, newBookingNotices(booking, actor, false));
+      await this.notifications.add(tx, duplicateNotices(booking, await findDuplicates(tx, booking)));
       return booking;
     });
     await this.customerNotifications.sendTrackingLink(booking);
     return booking;
+  }
+
+  /** Spec bms/0071: each open booking's possible duplicates. */
+  async duplicates() {
+    const [bookings, dismissed] = await Promise.all([
+      this.prisma.booking.findMany(duplicateCandidates()),
+      this.prisma.bookingDuplicateDismissal.findMany(),
+    ]);
+    return { items: duplicatesById(bookings, new Set(dismissed.map((pair) => `${pair.bookingA}:${pair.bookingB}`))) };
+  }
+
+  async dismissDuplicate(id: string, otherId: unknown, actor: string) {
+    if (!uuid(id) || typeof otherId !== 'string' || !uuid(otherId)) throw new BadRequestException('Invalid booking ID');
+    const pair = await this.prisma.booking.findMany({ where: { id: { in: [id, otherId] } } });
+    if (pair.length !== 2 || !isDuplicate(pair[0], pair[1])) throw new ConflictException('These bookings are no longer flagged; refresh the page');
+    const [bookingA, bookingB] = pairKey(id, otherId);
+    await this.prisma.bookingDuplicateDismissal.upsert({
+      where: { bookingA_bookingB: { bookingA, bookingB } },
+      create: { bookingA, bookingB, dismissedBy: actor }, update: {},
+    });
+    return { dismissed: true };
   }
 
   async hasPendingChange(id: string) {

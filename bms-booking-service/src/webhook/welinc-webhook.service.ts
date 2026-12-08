@@ -6,8 +6,9 @@ import type { Request } from 'express';
 import { PrismaService } from '../prisma.service';
 import { CustomerNotificationService } from '../booking/customer-notification.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { cancelledNotices, newBookingNotices, rescheduledNotices, welincBlockedNotices } from '../notifications/booking-notices';
+import { cancelledNotices, duplicateNotices, newBookingNotices, rescheduledNotices, welincBlockedNotices } from '../notifications/booking-notices';
 import { nextBookingNumber } from '../booking/booking-number';
+import { findDuplicates } from '../booking/duplicate-queries';
 
 const EVENT_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 const EXTERNAL_ID = /^[A-Za-z0-9._:-]{1,100}$/;
@@ -579,6 +580,7 @@ export class WelincWebhookService {
             externalBookingId: event.externalBookingId, bookingUuid: booking.id, lastOccurredAt: occurredAt,
           } });
           await this.notifications.add(tx, newBookingNotices(booking, null, true));
+          await this.notifications.add(tx, duplicateNotices(booking, await findDuplicates(tx, booking)));
           await record('APPLIED');
           return { accepted: true, duplicate: false, applied: true, pendingReview: false, bookingId: booking.id };
         }

@@ -85,3 +85,14 @@ export function welincBlockedNotices(eventId: string, booking: Pick<BookingFacts
     href: '/admin/booking', bookingUuid: booking.id,
   }];
 }
+
+/** Spec bms/0071: Customer Support checks with the client before anything is cancelled. */
+export function duplicateNotices(booking: BookingFacts, others: { bookingNo: string }[]): NotificationInput[] {
+  if (!others.length) return [];
+  return [{
+    dedupeKey: `booking.possible_duplicate:${booking.id}`, role: 'CUSTOMER_SUPPORT', actorId: null,
+    kind: 'booking.possible_duplicate', title: 'Possible duplicate booking',
+    message: `${label(booking)} matches ${others.map((other) => other.bookingNo).join(', ')}`,
+    href: '/cs/bookings', bookingUuid: booking.id,
+  }];
+}
