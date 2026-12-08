@@ -34,7 +34,9 @@ function harness(input: {
   const notices: unknown[] = [];
   const jobOrders = new Map((input.jobOrders ?? []).map((row) => [row.bookingUuid, row]));
   const state = new Map<string, Record<string, unknown>>();
+  const blocks: Array<Record<string, string>> = [];
   const tx = {
+    vmmsMaintenanceHold: { findMany: jest.fn(async () => blocks) },
     $queryRaw: jest.fn(async () => [{ locked: true }]),
     $executeRaw: jest.fn(async (sql: TemplateStringsArray, ...values: unknown[]) => {
       const [vehicleId, plateNumber, status, eventVersion, occurredAt] = values as [string, string, string, number, Date];
@@ -140,7 +142,7 @@ function harness(input: {
   };
   const fleet = { freshFleetSnapshot: jest.fn(async () => input.snapshot ?? []) };
   const service = new VmmsFlowAService(prisma as never, fleet as never, bookingSync as never);
-  return { service, tx, fleet, statuses, lifecycles, impacts, notices, state, bookingSync, jobOrders };
+  return { service, tx, fleet, statuses, lifecycles, impacts, notices, state, bookingSync, jobOrders, blocks };
 }
 
 const uuid = () => randomUUID();
@@ -180,6 +182,23 @@ describe('VMMS Flow A reconciliation', () => {
     ]));
     expect(h.notices).toHaveLength(4);
     expect(h.state.get('fleet')).toMatchObject({ correctedVehicleCount: 3, lastError: null });
+  });
+
+  it('flags only the trips on a confirmed maintenance date, and clears them when the block goes', async () => {
+    const onDate = uuid();
+    const h = harness({
+      assignments: [
+        { bookingUuid: onDate, vehicleId: availableTruck, serviceDate: addDays(today, 10) },
+        { bookingUuid: uuid(), vehicleId: availableTruck, serviceDate: addDays(today, 11) },
+      ],
+    });
+    h.blocks.push({ vehicleId: availableTruck, plateNumber: 'READY-1', startDate: addDays(today, 10), endDate: addDays(today, 10), workOrderNumber: 'WO-1' });
+    await h.service.applyMaintenance(h.tx as never);
+    expect([...h.impacts.keys()]).toEqual([onDate]);
+    expect(h.impacts.get(onDate)).toMatchObject({ cause: 'UNDER_MAINTENANCE', reason: 'Clashes with maintenance WO-1.' });
+    h.blocks.length = 0;
+    await h.service.applyMaintenance(h.tx as never);
+    expect(h.impacts.size).toBe(0);
   });
 
   it('does not duplicate notifications on repeated catch-up and clears resolved impacts', async () => {

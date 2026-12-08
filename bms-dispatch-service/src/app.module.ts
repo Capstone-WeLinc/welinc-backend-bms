@@ -36,6 +36,7 @@ import { PreTripVmmsOutboxService } from './integrations/vmms/pre-trip-vmms-outb
 import { VrmsIntegrationsController } from './integrations/vrms/vrms-integrations.controller';
 import { RepairsController } from './integrations/vrms/repairs.controller';
 import { VrmsRepairsService } from './integrations/vrms/vrms-repairs.service';
+import { MaintenanceService } from './integrations/vmms/maintenance.service';
 import { ExpediteService } from './integrations/vrms/expedite.service';
 import { VrmsClient } from './integrations/vrms/vrms.client';
 
@@ -46,6 +47,6 @@ import { VrmsClient } from './integrations/vrms/vrms.client';
     { provide: FLEET_PROVIDER, useClass: VmmsFleetProvider },
     FleetService, BookingClient, AuditProvider, CrewLeaveService, CrewAvailabilityService, CrewProfileService,
     LicenseExpiryReminderService, TeamJobOrdersService, PreTripService, PreTripVmmsOutboxService, VmmsFlowFClient,
-    VmmsEventsService, VmmsFlowAService, VrmsClient, VrmsRepairsService, ExpediteService],
+    VmmsEventsService, VmmsFlowAService, VrmsClient, VrmsRepairsService, ExpediteService, MaintenanceService],
 })
 export class AppModule {}
