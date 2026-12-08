@@ -2,7 +2,6 @@ import {
   BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma.service';
 import { VmmsFlowFClient } from './vmms-flow-f.client';
 
