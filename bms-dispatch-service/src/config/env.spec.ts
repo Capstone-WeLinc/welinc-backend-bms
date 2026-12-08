@@ -10,8 +10,13 @@ const validEnv = {
 };
 
 describe('validateEnv pre-trip checklist status', () => {
-  it('defaults the checklist to draft', () => {
-    expect(validateEnv(validEnv).BMS_PRE_TRIP_CHECKLIST_STATUS).toBe('DRAFT');
+  it('defaults the checklist to active', () => {
+    expect(validateEnv(validEnv).BMS_PRE_TRIP_CHECKLIST_STATUS).toBe('ACTIVE');
+  });
+
+  it('allows an explicit draft override', () => {
+    expect(validateEnv({ ...validEnv, BMS_PRE_TRIP_CHECKLIST_STATUS: 'DRAFT' }).BMS_PRE_TRIP_CHECKLIST_STATUS)
+      .toBe('DRAFT');
   });
 
   it('accepts explicit activation', () => {
