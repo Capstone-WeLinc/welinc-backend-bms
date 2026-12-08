@@ -15,7 +15,7 @@ export class ApprovalsController {
   list(@Query() query: Record<string, unknown>) { return this.approvals.list(query); }
 
   @Get('counts') @BmsRoles('ADMIN')
-  counts() { return this.approvals.counts(); }
+  counts(@Query('status') status?: string) { return status === 'history' ? this.approvals.historyCounts() : this.approvals.counts(); }
 
   @Get('mine') @BmsRoles('CUSTOMER_SUPPORT')
   mine(@Req() request: ActorRequest) { return this.approvals.mine(actor(request)); }

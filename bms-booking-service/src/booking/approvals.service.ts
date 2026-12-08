@@ -397,6 +397,13 @@ export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
     return { items, total: filtered.length, page, limit };
   }
 
+  /** Spec bms/0073: the History tab's cards count decided requests, not waiting ones. */
+  async historyCounts() {
+    const items = await this.allHistory();
+    const of = (type: ApprovalType) => items.filter((item) => item.type === type).length;
+    return { total: items.length, booking: of('booking'), refund: of('refund'), crew: of('crew') };
+  }
+
   async counts() {
     const items = await this.allPending();
     const overdue = items.filter((item) => Date.now() - new Date(item.submittedAt).getTime() > 24 * 60 * 60 * 1000).length;
