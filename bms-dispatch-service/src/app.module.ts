@@ -14,6 +14,8 @@ import { VmmsFleetProvider } from './fleet/vmms-fleet.provider';
 import { BookingClient } from './booking-client.service';
 import { SchedulingController } from './dispatch/scheduling.controller';
 import { JobOrderController } from './dispatch/job-order.controller';
+import { PreTripController } from './dispatch/pre-trip.controller';
+import { PreTripService } from './dispatch/pre-trip.service';
 import { AuditController, AuditProvider } from './audit';
 import { InternalDispatchController } from './dispatch/internal-dispatch.controller';
 import { CrewLeaveController } from './crew-leave/crew-leave.controller';
@@ -37,10 +39,10 @@ import { VrmsClient } from './integrations/vrms/vrms.client';
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }), BmsAuthModule],
-  controllers: [HealthController, DispatchController, SchedulingController, JobOrderController, FleetController, AuditController, InternalDispatchController, CrewLeaveController, InternalCrewLeaveController, CrewAvailabilityController, CrewProfileController, VmmsIntegrationsController, VrmsIntegrationsController, RepairsController],
+  controllers: [HealthController, DispatchController, SchedulingController, JobOrderController, PreTripController, FleetController, AuditController, InternalDispatchController, CrewLeaveController, InternalCrewLeaveController, CrewAvailabilityController, CrewProfileController, VmmsIntegrationsController, VrmsIntegrationsController, RepairsController],
   providers: [PrismaService, NotificationOutbox, DispatchAuthGuard, DispatchService,
     { provide: FLEET_PROVIDER, useClass: VmmsFleetProvider },
     FleetService, BookingClient, AuditProvider, CrewLeaveService, CrewAvailabilityService, CrewProfileService,
-    LicenseExpiryReminderService, TeamJobOrdersService, VmmsEventsService, VmmsFlowAService, VrmsClient, VrmsRepairsService, ExpediteService],
+    LicenseExpiryReminderService, TeamJobOrdersService, PreTripService, VmmsEventsService, VmmsFlowAService, VrmsClient, VrmsRepairsService, ExpediteService],
 })
 export class AppModule {}

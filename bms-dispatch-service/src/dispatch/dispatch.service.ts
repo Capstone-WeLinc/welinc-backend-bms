@@ -750,18 +750,17 @@ export class DispatchService {
   }
 
   /**
-   * Spec bms/0042: one page of the Job Order list with its search, status filter and three counts. It
-   * lists what the full list (legacyJobOrders) lists: job orders on a complete confirmed assignment,
-   * newest first, each with its booking number and amount from booking. Each shown row also carries
-   * its whole booking, which the page used to find in the full booking list.
-   * The page's rules (OperationsJobOrder.tsx with normalizeApiJobOrders): Distributed is the status
-   * "distributed" in any case and everything else is Pending; the search matches the job order number
-   * (or id), the client or the booking number, as typed, ignoring case.
+   * Spec bms/0042: one page of the Job Order list with search, status and service-date filters. It lists
+   * complete confirmed assignments newest first; each row carries its booking and amount. A selected
+   * service date scopes the rows and status counts. Distributed is the status "distributed" in any case
+   * and everything else is Pending; search matches the job order number (or id), client or booking number,
+   * as typed, ignoring case.
    */
-  async jobOrderPage(query: { search: string; status: 'All' | 'Pending' | 'Distributed'; page: number; pageSize: number | 'all' }) {
+  async jobOrderPage(query: { search: string; status: 'All' | 'Pending' | 'Distributed'; date: string; page: number; pageSize: number | 'all' }) {
     await this.catchUpDistributions();
-    const listed = await this.prisma.$queryRaw<Array<{ id: string; jobOrderNo: string; bookingUuid: string; bookingIdAlias: string; client: string; status: string }>>`
+    const listed = await this.prisma.$queryRaw<Array<{ id: string; jobOrderNo: string; bookingUuid: string; bookingIdAlias: string; client: string; status: string; serviceDate: string }>>`
       SELECT jo.id::text AS id, jo.job_order_no AS "jobOrderNo", jo.booking_uuid::text AS "bookingUuid", jo.booking_id_alias AS "bookingIdAlias",
+        jo.service_date AS "serviceDate",
         jo.client, jo.status
       FROM dispatch_job_orders jo
       WHERE lower(btrim(jo.state)) = 'active'
@@ -777,13 +776,14 @@ export class DispatchService {
     const rows = listed.map((row) => ({ ...row, bookingNo: summaries.get(row.bookingUuid)!.bookingNo, bookingStatus: summaries.get(row.bookingUuid)!.status,
       shownStatus: String(row.status || '').toLowerCase() === 'distributed' ? 'Distributed' : 'Pending' }));
     const eligibleRows = rows.filter((row) => row.bookingStatus !== 'Needs Reschedule');
+    const dateScopedRows = eligibleRows.filter((row) => !query.date || row.serviceDate === query.date);
     const counts = {
-      total: eligibleRows.length,
-      pending: eligibleRows.filter((row) => row.shownStatus === 'Pending').length,
-      distributed: eligibleRows.filter((row) => row.shownStatus === 'Distributed').length,
+      total: dateScopedRows.length,
+      pending: dateScopedRows.filter((row) => row.shownStatus === 'Pending').length,
+      distributed: dateScopedRows.filter((row) => row.shownStatus === 'Distributed').length,
     };
     const q = query.search.toLowerCase();
-    const filtered = eligibleRows.filter((row) => ((row.jobOrderNo || row.id).toLowerCase().includes(q) || (row.client || '').toLowerCase().includes(q)
+    const filtered = dateScopedRows.filter((row) => ((row.jobOrderNo || row.id).toLowerCase().includes(q) || (row.client || '').toLowerCase().includes(q)
       || (row.bookingNo ?? '').toLowerCase().includes(q)) && (query.status === 'All' || row.shownStatus === query.status));
     const size = query.pageSize === 'all' ? Math.max(1, filtered.length) : query.pageSize;
     const totalPages = Math.max(1, Math.ceil(filtered.length / size));

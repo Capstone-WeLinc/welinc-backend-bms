@@ -68,6 +68,57 @@ model ApprovalEventReceipt {
   @@map("approval_event_receipts")
 }
 
+model PreTripInspection {
+  id              String   @id @db.Uuid
+  bookingUuid     String   @map("booking_uuid") @db.Uuid
+  revision        Int
+  driverUserId    String   @map("driver_user_id") @db.Uuid
+  driverId        String   @map("driver_id") @db.Uuid
+  vehicleId       String   @map("vehicle_id") @db.Uuid
+  checklistVersion String  @map("checklist_version") @db.VarChar(80)
+  checklistSnapshot Json   @map("checklist_snapshot")
+  answers         Json
+  attested        Boolean
+  outcome         String   @db.VarChar(10)
+  bodyHash        String   @map("body_hash") @db.Char(64)
+  completedAt     DateTime @map("completed_at") @db.Timestamptz(6)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([bookingUuid, revision])
+  @@index([bookingUuid, completedAt])
+  @@index([vehicleId, completedAt])
+  @@map("bms_pre_trip_inspections")
+}
+
+model PreTripHoldReview {
+  id                   String    @id @db.Uuid
+  bookingUuid          String    @map("booking_uuid") @db.Uuid
+  failedInspectionId   String    @unique @map("failed_inspection_id") @db.Uuid
+  status               String    @default("OPEN") @db.VarChar(10)
+  raisedAt             DateTime  @default(now()) @map("raised_at") @db.Timestamptz(6)
+  clearedBy            String?   @map("cleared_by") @db.Uuid
+  clearedAt            DateTime? @map("cleared_at") @db.Timestamptz(6)
+  clearReason          String?   @map("clear_reason") @db.Text
+  passingInspectionId  String?   @map("passing_inspection_id") @db.Uuid
+
+  @@index([bookingUuid, status])
+  @@map("bms_pre_trip_hold_reviews")
+}
+
+model PreTripStart {
+  id             String   @id @db.Uuid
+  bookingUuid    String   @unique @map("booking_uuid") @db.Uuid
+  inspectionId   String   @unique @map("inspection_id") @db.Uuid
+  driverUserId   String   @map("driver_user_id") @db.Uuid
+  driverId       String   @map("driver_id") @db.Uuid
+  vehicleId      String   @map("vehicle_id") @db.Uuid
+  startedAt      DateTime @map("started_at") @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([vehicleId, startedAt])
+  @@map("bms_pre_trip_starts")
+}
+
 // Temporary display-only sample fleet used when a real fleet list has not been provided.
 // These rows are never used by assignment commands or booking scheduling.
 model VehicleAvailabilitySampleVehicle {

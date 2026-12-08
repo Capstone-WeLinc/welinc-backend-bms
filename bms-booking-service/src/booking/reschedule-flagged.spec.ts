@@ -7,7 +7,7 @@ import { BookingController } from './booking.controller';
 
 const id = 'c0000000-0000-4000-8000-000000000001';
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
-const flagged = { id, bookingNo: 'BK-0001', status: 'Needs Reschedule', date: day(-1), version: 4, email: 'ana@example.com', client: 'Ana' };
+const flagged = { id, bookingNo: 'BK-0001', status: 'Needs Reschedule', rescheduleApprovalRequired: false, date: day(-1), version: 4, email: 'ana@example.com', client: 'Ana' };
 
 function setup(booking: Record<string, unknown> | null = flagged, pending: unknown = null) {
   const tx = {
@@ -39,7 +39,7 @@ describe('direct reschedule of a flagged booking', () => {
     const { service, tx, customerNotifications, notifications } = setup();
     await service.rescheduleFlagged(id, { date: day(3), reason: 'Truck in repair' }, 'cs-user');
     expect(tx.booking.updateMany).toHaveBeenCalledWith({ where: { id, version: 4, status: 'Needs Reschedule' }, data: rescheduleUpdate(day(3)) });
-    expect(rescheduleUpdate('2026-12-20')).toEqual({ date: '2026-12-20', status: 'Rescheduled', operationalHold: false, assignmentReference: null, version: { increment: 1 } });
+    expect(rescheduleUpdate('2026-12-20')).toEqual({ date: '2026-12-20', status: 'Rescheduled', rescheduleApprovalRequired: false, operationalHold: false, assignmentReference: null, version: { increment: 1 } });
     expect(tx.approvalOutbox.create).toHaveBeenCalledWith({ data: expect.objectContaining({ eventType: 'BOOKING_RESCHEDULE_APPROVED', aggregateId: id }) });
     expect(tx.approvalAuditEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'rescheduled_direct', actorId: 'cs-user' }) });
     expect(notifications.add).toHaveBeenCalled();
@@ -69,6 +69,14 @@ describe('direct reschedule of a flagged booking', () => {
       await expect(service.rescheduleFlagged(id, { date: day(3) }, 'cs-user')).rejects.toBeInstanceOf(ConflictException);
       expect(tx.booking.updateMany).not.toHaveBeenCalled();
     }
+  });
+
+  it('refuses to bypass Admin approval for a pre-trip handoff', async () => {
+    const { service, tx } = setup({ ...flagged, rescheduleApprovalRequired: true });
+
+    await expect(service.rescheduleFlagged(id, { date: day(3) }, 'cs-user'))
+      .rejects.toThrow('This booking requires Admin approval');
+    expect(tx.booking.updateMany).not.toHaveBeenCalled();
   });
 
   it('refuses an unknown booking and one with a pending request', async () => {

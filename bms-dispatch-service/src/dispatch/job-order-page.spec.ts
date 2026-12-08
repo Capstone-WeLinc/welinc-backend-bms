@@ -5,12 +5,13 @@ import { jobOrderPageQuery } from './job-order.controller';
 // covers: spec bms/0042 (the Job Order list, one page at a time)
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-type Row = { n: number; status?: string; client?: string; bookingStatus?: string };
+type Row = { n: number; status?: string; client?: string; bookingStatus?: string; serviceDate?: string };
 
 function setup(rows: Row[], options: { missingBooking?: number } = {}) {
   // Newest first, as the SQL orders them
   const listed = rows.map((r) => ({
     id: `jo-${r.n}`, jobOrderNo: `JO-2026-${String(r.n).padStart(4, '0')}`, bookingUuid: uuid(r.n), bookingIdAlias: `WL-${r.n}`,
+    serviceDate: r.serviceDate ?? '2026-12-08',
     client: r.client ?? `Client ${r.n}`, status: r.status ?? 'Pending',
   }));
   const prisma = {
@@ -26,7 +27,7 @@ function setup(rows: Row[], options: { missingBooking?: number } = {}) {
   };
   return { service: new DispatchService(prisma as never, bookings as never, {} as never), bookings };
 }
-const query = (over = {}) => ({ search: '', status: 'All' as const, page: 1, pageSize: 8 as number | 'all', ...over });
+const query = (over = {}) => ({ search: '', status: 'All' as const, date: '', page: 1, pageSize: 8 as number | 'all', ...over });
 
 describe('job order list, one page at a time', () => {
   const rows: Row[] = [
@@ -61,6 +62,18 @@ describe('job order list, one page at a time', () => {
     expect(await nos({ status: 'Pending' })).toEqual(['JO-2026-0009', 'JO-2026-0006', 'JO-2026-0005']);
   });
 
+  it('filters rows and status counts by exact service date', async () => {
+    const { service } = setup([
+      { n: 9, serviceDate: '2026-12-08', status: 'Pending' },
+      { n: 8, serviceDate: '2026-12-08', status: 'Distributed' },
+      { n: 7, serviceDate: '2026-12-09', status: 'Distributed' },
+    ]);
+    const answer = await service.jobOrderPage(query({ date: '2026-12-08' }));
+    expect(answer.items.map((item) => item.jobOrderNo)).toEqual(['JO-2026-0009', 'JO-2026-0008']);
+    expect(answer.total).toBe(2);
+    expect(answer.counts).toEqual({ total: 2, pending: 1, distributed: 1 });
+  });
+
   it('serves one page, clamped, with each row\'s booking, its number and amount', async () => {
     const { service, bookings } = setup(rows);
     const answer = await service.jobOrderPage(query({ page: 9, pageSize: 2 }));
@@ -82,7 +95,7 @@ describe('job order list, one page at a time', () => {
   });
 
   it('reads and checks the query', () => {
-    expect(jobOrderPageQuery({ status: 'Pending', search: ' x', page: '2', pageSize: 'all' })).toEqual({ status: 'Pending', search: ' x', page: 2, pageSize: 'all' });
-    for (const bad of [{ status: 'Assigned' }, { page: '0' }, { pageSize: '1001' }]) expect(() => jobOrderPageQuery(bad)).toThrow(BadRequestException);
+    expect(jobOrderPageQuery({ status: 'Pending', search: ' x', date: '2026-12-08', page: '2', pageSize: 'all' })).toEqual({ status: 'Pending', search: ' x', date: '2026-12-08', page: 2, pageSize: 'all' });
+    for (const bad of [{ status: 'Assigned' }, { date: '2026-02-30' }, { page: '0' }, { pageSize: '1001' }]) expect(() => jobOrderPageQuery(bad)).toThrow(BadRequestException);
   });
 });
