@@ -31,6 +31,8 @@ import { TeamJobOrdersService } from './dispatch/team-job-orders';
 import { VmmsIntegrationsController } from './integrations/vmms/vmms-integrations.controller';
 import { VmmsEventsService } from './integrations/vmms/vmms-events.service';
 import { VmmsFlowAService } from './integrations/vmms/vmms-flow-a.service';
+import { VmmsFlowFClient } from './integrations/vmms/vmms-flow-f.client';
+import { PreTripVmmsOutboxService } from './integrations/vmms/pre-trip-vmms-outbox.service';
 import { VrmsIntegrationsController } from './integrations/vrms/vrms-integrations.controller';
 import { RepairsController } from './integrations/vrms/repairs.controller';
 import { VrmsRepairsService } from './integrations/vrms/vrms-repairs.service';
@@ -43,6 +45,7 @@ import { VrmsClient } from './integrations/vrms/vrms.client';
   providers: [PrismaService, NotificationOutbox, DispatchAuthGuard, DispatchService,
     { provide: FLEET_PROVIDER, useClass: VmmsFleetProvider },
     FleetService, BookingClient, AuditProvider, CrewLeaveService, CrewAvailabilityService, CrewProfileService,
-    LicenseExpiryReminderService, TeamJobOrdersService, PreTripService, VmmsEventsService, VmmsFlowAService, VrmsClient, VrmsRepairsService, ExpediteService],
+    LicenseExpiryReminderService, TeamJobOrdersService, PreTripService, PreTripVmmsOutboxService, VmmsFlowFClient,
+    VmmsEventsService, VmmsFlowAService, VrmsClient, VrmsRepairsService, ExpediteService],
 })
 export class AppModule {}

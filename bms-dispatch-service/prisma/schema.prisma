@@ -71,6 +71,7 @@ model ApprovalEventReceipt {
 model PreTripInspection {
   id              String   @id @db.Uuid
   bookingUuid     String   @map("booking_uuid") @db.Uuid
+  tripId          String   @map("trip_id") @db.Uuid
   revision        Int
   driverUserId    String   @map("driver_user_id") @db.Uuid
   driverId        String   @map("driver_id") @db.Uuid
@@ -87,7 +88,27 @@ model PreTripInspection {
   @@unique([bookingUuid, revision])
   @@index([bookingUuid, completedAt])
   @@index([vehicleId, completedAt])
+  @@index([tripId])
   @@map("bms_pre_trip_inspections")
+}
+
+model PreTripVmmsOutbox {
+  eventId        String    @id @map("event_id") @db.Uuid
+  inspectionId   String    @unique @map("inspection_id") @db.Uuid
+  payload        Json
+  status         String    @default("BLOCKED") @db.VarChar(12)
+  blockReason    String?   @map("block_reason") @db.VarChar(80)
+  attempts       Int       @default(0)
+  firstTriedAt   DateTime? @map("first_tried_at") @db.Timestamptz(6)
+  nextAttemptAt  DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lockedUntil    DateTime? @map("locked_until") @db.Timestamptz(6)
+  lastStatusCode Int?      @map("last_status_code")
+  lastError      String?   @map("last_error") @db.VarChar(500)
+  deliveredAt    DateTime? @map("delivered_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([status, nextAttemptAt])
+  @@map("bms_pre_trip_vmms_outbox")
 }
 
 model PreTripHoldReview {

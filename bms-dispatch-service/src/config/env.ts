@@ -12,6 +12,7 @@ export type Env = {
   SESSION_COOKIE_SECURE: boolean;
   TRUST_PROXY_HOPS: number;
   BMS_PRE_TRIP_CHECKLIST_STATUS: "DRAFT" | "ACTIVE";
+  BMS_VMMS_FLOW_F_ENABLED: boolean;
 };
 export function validateEnv(
   raw: Record<string, unknown>,
@@ -32,6 +33,7 @@ export function validateEnv(
       "AUTH_PUBLIC_URL",
     );
   const invalid: string[] = hostingIssues(raw, true, "bms", ["BOOKING_API_URL", "VMMS_INTERNAL_URL"]);
+  const flowFGatewayEnabled = String(raw.BMS_VMMS_FLOW_F_ENABLED) === "true";
   for (const key of required)
     if (typeof raw[key] !== "string" || !(raw[key] as string).trim())
       invalid.push(key);
@@ -62,6 +64,24 @@ export function validateEnv(
   if (checklistStatus !== undefined && checklistStatus !== "DRAFT" && checklistStatus !== "ACTIVE")
     invalid.push("BMS_PRE_TRIP_CHECKLIST_STATUS");
   result.BMS_PRE_TRIP_CHECKLIST_STATUS = checklistStatus === "DRAFT" ? "DRAFT" : "ACTIVE";
+  if (raw.BMS_VMMS_FLOW_F_ENABLED !== undefined && !["true", "false"].includes(String(raw.BMS_VMMS_FLOW_F_ENABLED)))
+    invalid.push("BMS_VMMS_FLOW_F_ENABLED");
+  if (flowFGatewayEnabled) {
+    if (typeof raw.SUITE_GATEWAY_INTERNAL_URL !== "string" || !raw.SUITE_GATEWAY_INTERNAL_URL.trim()) {
+      invalid.push("SUITE_GATEWAY_INTERNAL_URL");
+    } else {
+      try {
+        const gateway = new URL(raw.SUITE_GATEWAY_INTERNAL_URL);
+        const localHost = ['localhost', '127.0.0.1', '0.0.0.0', '[::1]'].includes(gateway.hostname) || gateway.hostname.endsWith('.localhost');
+        if (!["http:", "https:"].includes(gateway.protocol) || (raw.NODE_ENV === "production" && (gateway.protocol !== "https:" || localHost))) {
+          invalid.push("SUITE_GATEWAY_INTERNAL_URL");
+        }
+      } catch {
+        invalid.push("SUITE_GATEWAY_INTERNAL_URL");
+      }
+    }
+  }
+  result.BMS_VMMS_FLOW_F_ENABLED = String(raw.BMS_VMMS_FLOW_F_ENABLED) === "true";
   if (
     !Number.isInteger(result.TRUST_PROXY_HOPS) ||
     result.TRUST_PROXY_HOPS < 0 ||

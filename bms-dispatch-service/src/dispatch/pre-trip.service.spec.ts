@@ -12,6 +12,7 @@ const VEHICLE_ID = '93214a25-ced2-47a2-9c08-63dd273028e8';
 const INSPECTION_ID = 'e75a8264-51d5-48ac-b370-8d9ae9bbda61';
 const FAILED_ID = '8a7915e6-5628-4c45-8bda-8a45ce33310f';
 const PASS_ID = '9c531132-3665-4613-b61c-6e9a1f339f53';
+const TRIP_ID = '7cbb7e88-019c-49dd-a9d1-551fc7257275';
 
 function answers(passed = true) {
   return PRE_TRIP_CHECKLIST.items.map((item, index) => ({
@@ -35,6 +36,7 @@ function setup(options: {
       findFirst: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockImplementation(({ data }) => Promise.resolve({ ...data })),
     },
+    preTripVmmsOutbox: { create: jest.fn().mockResolvedValue({}) },
     preTripHoldReview: {
       create: jest.fn().mockImplementation(({ data }) => Promise.resolve({ ...data, status: 'OPEN' })),
       findFirst: jest.fn().mockResolvedValue(options.openHold ? { id: 'ce846da2-538c-42d7-aa2f-87fd9e8300a9' } : null),
@@ -54,6 +56,7 @@ function setup(options: {
       findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn(),
     },
+    preTripVmmsOutbox: { findMany: jest.fn().mockResolvedValue([]) },
     preTripHoldReview: {
       findUnique: jest.fn().mockResolvedValue(null),
       findFirst: jest.fn().mockResolvedValue(null),
@@ -152,6 +155,7 @@ describe('PreTripService', () => {
     expect(result.inspection.checklistSnapshot).toEqual(PRE_TRIP_CHECKLIST.items);
     expect(result.hold).toBeNull();
     expect(tx.preTripHoldReview.create).not.toHaveBeenCalled();
+    expect(tx.preTripVmmsOutbox.create).not.toHaveBeenCalled();
   });
 
   it('stores a failed inspection with an open, separate trip-readiness hold', async () => {
@@ -168,6 +172,84 @@ describe('PreTripService', () => {
     expect(tx.preTripHoldReview.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ bookingUuid: BOOKING, failedInspectionId: INSPECTION_ID }),
     }));
+    expect(tx.preTripVmmsOutbox.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        inspectionId: INSPECTION_ID,
+        status: 'BLOCKED',
+        blockReason: 'FLOW_F_DELIVERY_DISABLED',
+        payload: expect.objectContaining({
+          eventId: expect.any(String),
+          tripId: expect.any(String),
+          vmmsVehicleId: VEHICLE_ID,
+          failedItems: [{ itemCode: PRE_TRIP_CHECKLIST.items[0].code, severity: 'CRITICAL', note: 'Tire appears flat' }],
+        }),
+      }),
+    });
+  });
+
+  it('reuses one opaque trip ID across failed inspection attempts without sending booking or driver IDs', async () => {
+    PRE_TRIP_CHECKLIST.status = 'ACTIVE';
+    const { service, tx } = setup();
+    tx.preTripInspection.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ revision: 1, tripId: TRIP_ID });
+
+    await service.submit(BOOKING, { userId: DRIVER_USER, role: 'DRIVER' }, {
+      inspectionId: INSPECTION_ID,
+      checklistVersion: PRE_TRIP_CHECKLIST.version,
+      answers: answers(false).map((answer, index) => index === 4
+        ? { itemCode: answer.itemCode, passed: false, note: 'Engine warning displayed' }
+        : answer),
+      attested: true,
+    });
+    await service.submit(BOOKING, { userId: DRIVER_USER, role: 'DRIVER' }, {
+      inspectionId: FAILED_ID,
+      checklistVersion: PRE_TRIP_CHECKLIST.version,
+      answers: answers(false).map((answer, index) => index === 4
+        ? { itemCode: answer.itemCode, passed: false, note: 'Engine warning displayed' }
+        : answer),
+      attested: true,
+    });
+
+    const payloads = tx.preTripVmmsOutbox.create.mock.calls.map(([{ data }]) => data.payload);
+    expect(payloads).toHaveLength(2);
+    expect(payloads.map((payload) => payload.tripId)).toEqual([expect.any(String), TRIP_ID]);
+    expect(payloads[0].failedItems).toEqual([
+      { itemCode: PRE_TRIP_CHECKLIST.items[0].code, severity: 'CRITICAL', note: 'Tire appears flat' },
+      { itemCode: PRE_TRIP_CHECKLIST.items[4].code, severity: 'HIGH', note: 'Engine warning displayed' },
+    ]);
+    expect(payloads[0].tripId).not.toBe(BOOKING);
+    expect(payloads[0]).not.toHaveProperty('bookingUuid');
+    expect(payloads[0]).not.toHaveProperty('driverUserId');
+  });
+
+  it('surfaces the blocked VMMS handoff state in the Operations review response', async () => {
+    PRE_TRIP_CHECKLIST.status = 'ACTIVE';
+    const { service, prisma } = setup();
+    const blockedHandoff = {
+      inspectionId: FAILED_ID,
+      status: 'BLOCKED',
+      blockReason: 'SEVERITY_MAPPING_PENDING',
+      createdAt: new Date('2026-12-08T06:46:45Z'),
+    };
+    prisma.preTripInspection.findMany.mockResolvedValue([{
+      id: FAILED_ID,
+      revision: 1,
+      driverUserId: DRIVER_USER,
+      driverId: DRIVER_ID,
+      vehicleId: VEHICLE_ID,
+      checklistVersion: PRE_TRIP_CHECKLIST.version,
+      checklistSnapshot: PRE_TRIP_CHECKLIST.items,
+      answers: answers(false),
+      attested: true,
+      outcome: 'FAIL',
+      completedAt: blockedHandoff.createdAt,
+    }]);
+    prisma.preTripVmmsOutbox.findMany.mockResolvedValue([blockedHandoff]);
+
+    await expect(service.review(BOOKING)).resolves.toMatchObject({
+      inspections: [{ id: FAILED_ID, vmmsHandoff: blockedHandoff }],
+    });
   });
 
   it.each([undefined, '   '])('rejects a failed item without a non-empty defect note (%s)', async (note) => {
