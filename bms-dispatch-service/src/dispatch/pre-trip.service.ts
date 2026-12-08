@@ -4,7 +4,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
 import { BookingClient } from '../booking-client.service';
 import { isCancelled, TeamJobOrdersService } from './team-job-orders';
-import { PRE_TRIP_CHECKLIST } from './pre-trip-checklist';
+import { PRE_TRIP_CHECKLIST, PRE_TRIP_SEVERITY_BY_VERSION } from './pre-trip-checklist';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -121,10 +121,15 @@ export class PreTripService {
         if (!current || current.state !== 'CONFIRMED' || current.driverId !== assignment.driverId || current.vehicleId !== assignment.vehicleId || order?.state !== 'ACTIVE') {
           throw new ConflictException({ code: 'ASSIGNMENT_CHANGED', message: 'The assignment changed. Refresh the job order before submitting.' });
         }
-        const latest = await tx.preTripInspection.findFirst({ where: { bookingUuid }, orderBy: { revision: 'desc' }, select: { revision: true } });
+        const latest = await tx.preTripInspection.findFirst({
+          where: { bookingUuid },
+          orderBy: { revision: 'desc' },
+          select: { revision: true, tripId: true },
+        });
+        const tripId = latest?.tripId ?? randomUUID();
         const inspection = await tx.preTripInspection.create({
           data: {
-            id: inspectionId, bookingUuid, revision: (latest?.revision ?? 0) + 1,
+            id: inspectionId, bookingUuid, tripId, revision: (latest?.revision ?? 0) + 1,
             driverUserId: actor.userId, driverId: current.driverId!, vehicleId: current.vehicleId!,
             checklistVersion, checklistSnapshot: PRE_TRIP_CHECKLIST.items as unknown as Prisma.InputJsonValue,
             answers: answers as unknown as Prisma.InputJsonValue,
@@ -134,6 +139,38 @@ export class PreTripService {
         const hold = outcome === 'FAIL'
           ? await tx.preTripHoldReview.create({ data: { id: randomUUID(), bookingUuid, failedInspectionId: inspection.id } })
           : null;
+        if (outcome === 'FAIL') {
+          const eventId = randomUUID();
+          const severityMap: Readonly<Record<string, 'LOW' | 'HIGH' | 'CRITICAL'>> | undefined =
+            PRE_TRIP_SEVERITY_BY_VERSION[checklistVersion as keyof typeof PRE_TRIP_SEVERITY_BY_VERSION];
+          if (!severityMap) {
+            throw new ConflictException({ code: 'SEVERITY_MAPPING_MISSING', message: 'No approved severity mapping exists for this checklist version.' });
+          }
+          const failedItems = answers.filter((answer) => !answer.passed).map(({ itemCode, note }) => {
+            const severity = severityMap[itemCode];
+            if (!severity) {
+              throw new ConflictException({ code: 'SEVERITY_MAPPING_MISSING', message: `No approved severity exists for checklist item ${itemCode}.` });
+            }
+            return { itemCode, severity, ...(note && { note }) };
+          });
+          await tx.preTripVmmsOutbox.create({
+            data: {
+              eventId,
+              inspectionId: inspection.id,
+              status: 'BLOCKED',
+              blockReason: 'FLOW_F_DELIVERY_DISABLED',
+              payload: {
+                eventId,
+                inspectionId: inspection.id,
+                tripId,
+                vmmsVehicleId: current.vehicleId,
+                checklistVersion,
+                completedAt: now.toISOString(),
+                failedItems,
+              } as Prisma.InputJsonValue,
+            },
+          });
+        }
         return { inspection, hold, duplicate: false };
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
@@ -207,6 +244,13 @@ export class PreTripService {
       this.prisma.preTripHoldReview.findMany({ where: { bookingUuid }, orderBy: { raisedAt: 'desc' } }),
       this.prisma.preTripStart.findUnique({ where: { bookingUuid } }),
     ]);
+    const handoffs = await this.prisma.preTripVmmsOutbox.findMany({
+      where: { inspectionId: { in: inspections.map((inspection) => inspection.id) } },
+      select: {
+        eventId: true, inspectionId: true, status: true, blockReason: true, attempts: true,
+        lastStatusCode: true, lastError: true, deliveredAt: true, createdAt: true,
+      },
+    });
     const currentVehicleInspection = inspections.find((inspection) => inspection.vehicleId === assignment?.vehicleId);
     const hasOpenHold = holds.some((hold) => hold.status === 'OPEN');
     const readiness = hasOpenHold
@@ -229,6 +273,7 @@ export class PreTripService {
         answers: inspection.answers,
         attested: inspection.attested, outcome: inspection.outcome, completedAt: inspection.completedAt,
         hold: holds.find((hold) => hold.failedInspectionId === inspection.id) ?? null,
+        vmmsHandoff: handoffs.find((handoff) => handoff.inspectionId === inspection.id) ?? null,
       })),
       holds,
       trip,

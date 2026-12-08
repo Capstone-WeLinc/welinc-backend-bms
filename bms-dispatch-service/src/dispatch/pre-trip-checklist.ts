@@ -21,3 +21,20 @@ export const PRE_TRIP_CHECKLIST = {
     { code: 'SAFETY_EQUIPMENT_PRESENT', description: 'Confirm required truck-specific safety equipment is present and accessible, where applicable.' },
   ] satisfies PreTripChecklistItem[],
 };
+
+export const PRE_TRIP_SEVERITY_BY_VERSION = {
+  'bms-pretrip-v1': {
+    TIRES_VISIBLE_CONDITION: 'CRITICAL',
+    WHEELS_VISIBLE_CONDITION: 'CRITICAL',
+    BRAKE_OPERATION_WARNING: 'CRITICAL',
+    STEERING_OPERATION_WARNING: 'CRITICAL',
+    VISIBLE_FLUID_LEAKS: 'CRITICAL',
+    FUEL_EXHAUST_WARNING: 'CRITICAL',
+    ENGINE_WARNING_OPERATION: 'HIGH',
+    COOLING_SYSTEM_WARNING: 'HIGH',
+    LIGHTS_HORN_ELECTRICAL: 'HIGH',
+    VISIBILITY_MIRRORS_WIPERS: 'HIGH',
+    CAB_RESTRAINTS_LOAD: 'HIGH',
+    SAFETY_EQUIPMENT_PRESENT: 'HIGH',
+  },
+} as const satisfies Record<string, Record<string, 'LOW' | 'HIGH' | 'CRITICAL'>>;

@@ -29,3 +29,20 @@ describe('validateEnv pre-trip checklist status', () => {
       .toThrow('Invalid environment names: BMS_PRE_TRIP_CHECKLIST_STATUS');
   });
 });
+
+describe('validateEnv Flow F delivery flag', () => {
+  it('defaults Flow F VMMS delivery to disabled', () => {
+    expect(validateEnv(validEnv).BMS_VMMS_FLOW_F_ENABLED).toBe(false);
+  });
+
+  it('requires an explicit true/false value', () => {
+    expect(validateEnv({
+      ...validEnv, BMS_VMMS_FLOW_F_ENABLED: 'true', SUITE_GATEWAY_INTERNAL_URL: 'http://suite-gateway:8080',
+    }).BMS_VMMS_FLOW_F_ENABLED).toBe(true);
+    expect(validateEnv({ ...validEnv, BMS_VMMS_FLOW_F_ENABLED: 'false' }).BMS_VMMS_FLOW_F_ENABLED).toBe(false);
+    expect(() => validateEnv({ ...validEnv, BMS_VMMS_FLOW_F_ENABLED: 'yes' }))
+      .toThrow('Invalid environment names: BMS_VMMS_FLOW_F_ENABLED');
+    expect(() => validateEnv({ ...validEnv, BMS_VMMS_FLOW_F_ENABLED: 'true' }))
+      .toThrow('Invalid environment names: SUITE_GATEWAY_INTERNAL_URL');
+  });
+});

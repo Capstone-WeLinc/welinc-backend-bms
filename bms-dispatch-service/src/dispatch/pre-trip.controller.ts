@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { BmsRoles, DispatchAuthGuard } from '../dispatch-auth.guard';
+import { PreTripVmmsOutboxService } from '../integrations/vmms/pre-trip-vmms-outbox.service';
 import { PreTripService } from './pre-trip.service';
 
 type IdentityRequest = Request & { bmsIdentity?: { sub?: string; role?: string } };
@@ -8,7 +9,10 @@ type IdentityRequest = Request & { bmsIdentity?: { sub?: string; role?: string }
 @Controller('job-order')
 @UseGuards(DispatchAuthGuard)
 export class PreTripController {
-  constructor(private readonly preTrip: PreTripService) {}
+  constructor(
+    private readonly preTrip: PreTripService,
+    private readonly vmmsOutbox: PreTripVmmsOutboxService,
+  ) {}
 
   @Get('mine/:bookingUuid/pre-trip-checklist')
   @BmsRoles('DRIVER')
@@ -61,5 +65,14 @@ export class PreTripController {
     @Req() request: IdentityRequest,
   ) {
     return this.preTrip.clearHold(bookingUuid, failedInspectionId, { userId: request.bmsIdentity?.sub ?? '', role: request.bmsIdentity?.role ?? '' }, body);
+  }
+
+  @Post(':bookingUuid/pre-trip-inspections/:failedInspectionId/retry-vmms-handoff')
+  @BmsRoles('ADMIN')
+  retryVmmsHandoff(
+    @Param('bookingUuid') bookingUuid: string,
+    @Param('failedInspectionId') failedInspectionId: string,
+  ) {
+    return this.vmmsOutbox.retryFailed(bookingUuid, failedInspectionId);
   }
 }
