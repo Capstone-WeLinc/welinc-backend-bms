@@ -60,12 +60,13 @@ export class VrmsRepairsService {
   constructor(private readonly prisma: PrismaService, private readonly bookings: BookingClient) {}
 
   /** Route 9: the truck's trips from today. No client name, address or rate. */
-  async schedule(vehicleId: string, rawDays: string | undefined) {
+  async schedule(vehicleId: string, rawDays: string | undefined, range?: { from: string; to: string }) {
     const days = rawDays === undefined ? 14 : Number(rawDays);
     if (!Number.isInteger(days) || days < 1 || days > 31) throw new BadRequestException('days must be 1 to 31');
     const today = manilaDate();
     const assignments = await this.prisma.dispatchAssignment.findMany({
-      where: { vehicleId, state: { in: OPEN_ASSIGNMENTS }, serviceDate: { gte: today, lte: addDays(today, days - 1) } },
+      where: { vehicleId, state: { in: OPEN_ASSIGNMENTS },
+        serviceDate: range ? { gte: range.from > today ? range.from : today, lte: range.to } : { gte: today, lte: addDays(today, days - 1) } },
       orderBy: [{ serviceDate: 'asc' }, { dispatchTime: 'asc' }],
       select: { bookingUuid: true, serviceDate: true, dispatchTime: true, state: true },
     });

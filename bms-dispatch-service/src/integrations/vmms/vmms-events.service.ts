@@ -4,9 +4,11 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma.service';
 import { FLEET_PROVIDER, type FleetProvider } from '../../fleet/fleet-provider';
 import { VmmsFlowAService } from './vmms-flow-a.service';
+import { lockTruck } from './maintenance-block';
+import type { MaintenanceEventDto } from './maintenance.dto';
 import type { EventAccepted, FleetChangeDto, VehicleAvailabilityDto } from './vmms-events.dto';
 
-type Route = 'vehicle-availability' | 'fleet-changes';
+type Route = 'vehicle-availability' | 'fleet-changes' | 'maintenance-events';
 
 /** The checked fields in a fixed order, so the same message always hashes the same. */
 export const bodyHash = (fields: unknown[]) => createHash('sha256').update(JSON.stringify(fields)).digest('hex');
@@ -51,6 +53,27 @@ export class VmmsEventsService {
       this.fleet.forgetCached();
       this.logger.log(`VMMS ${dto.changeType} ${dto.entityType} ${dto.entityId}: the next fleet read goes to VMMS`);
     }
+    return answer;
+  }
+
+  /**
+   * Route B6 (spec bms/0072): removes the work order's block and checks its trips again. A cancel is
+   * the only event and is final, so there is no older state for `eventVersion` to protect.
+   */
+  async maintenanceCancelled(dto: MaintenanceEventDto): Promise<EventAccepted> {
+    const hash = bodyHash([dto.eventId, dto.eventVersion, dto.eventType, dto.vmmsVehicleId, dto.maintenanceScheduleId, dto.workOrderNumber, dto.occurredAt]);
+    const answer = await this.once('maintenance-events', dto.eventId, hash, async (tx) => {
+      await lockTruck(tx, dto.vmmsVehicleId);
+      const schedule = { vehicleId: dto.vmmsVehicleId, maintenanceScheduleId: dto.maintenanceScheduleId };
+      await tx.vmmsMaintenanceHold.updateMany({
+        where: { ...schedule, state: 'CONFIRMED', workOrderNumber: dto.workOrderNumber },
+        data: { state: 'CANCELLED' },
+      });
+      // A move that was in progress is dropped with it
+      await tx.vmmsMaintenanceHold.updateMany({ where: { ...schedule, state: 'HELD' }, data: { state: 'RELEASED' } });
+      await this.flowA.applyMaintenance(tx);
+    });
+    await this.flowA.syncAffectedBookingStatuses();
     return answer;
   }
 
