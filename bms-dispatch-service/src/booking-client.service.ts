@@ -3,7 +3,7 @@ import { BadRequestException, ConflictException, Injectable, ServiceUnavailableE
 export type BookingRecord = {
   id: string; bookingId: string; bookingNo: string; client: string; service: string;
   date: string; status: string; version: number; amount: string | number | null;
-  operationalHold?: boolean; paymentHold?: boolean; permitRequired?: boolean;
+  operationalHold?: boolean; paymentHold?: boolean; permitRequired?: boolean; rescheduleApprovalRequired?: boolean;
   pickupAddress: string | null; deliveryAddress: string | null; preferredTime: string | null;
   // Read by the team member job order cards (spec bms/0022); the booking service sends the full row.
   contact?: string | null; pickupLandmark?: string | null; deliveryLandmark?: string | null;
@@ -64,6 +64,14 @@ export class BookingClient {
         ids: batch, causes: Object.fromEntries(batch.filter((id) => causes[id]).map((id) => [id, causes[id]])),
       });
     }
+  }
+  /** Flow F Operations handoff: flag the booking and notify CS without customer email. */
+  markPreTripNeedsReschedule(bookingId: string, failedInspectionId: string, actorId: string) {
+    return this.request<{ updated: boolean; bookingNo: string; status: string }>(
+      '/internal/booking/pre-trip-needs-reschedule',
+      'POST',
+      { bookingId, failedInspectionId, actorId },
+    );
   }
   /** Spec bms/0042: booking number, client, date and status of many bookings (newest first), 500 at a time. */
   async summaries(ids: string[]): Promise<BookingSummary[]> {

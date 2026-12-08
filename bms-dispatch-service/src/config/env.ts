@@ -11,6 +11,7 @@ export type Env = {
   AUTH_PUBLIC_URL: string;
   SESSION_COOKIE_SECURE: boolean;
   TRUST_PROXY_HOPS: number;
+  BMS_PRE_TRIP_CHECKLIST_STATUS: "DRAFT" | "ACTIVE";
 };
 export function validateEnv(
   raw: Record<string, unknown>,
@@ -57,6 +58,10 @@ export function validateEnv(
     invalid.push("SESSION_COOKIE_SECURE");
   result.SESSION_COOKIE_SECURE = String(raw.SESSION_COOKIE_SECURE) === "true";
   result.TRUST_PROXY_HOPS = Number(raw.TRUST_PROXY_HOPS ?? 1);
+  const checklistStatus = raw.BMS_PRE_TRIP_CHECKLIST_STATUS;
+  if (checklistStatus !== undefined && checklistStatus !== "DRAFT" && checklistStatus !== "ACTIVE")
+    invalid.push("BMS_PRE_TRIP_CHECKLIST_STATUS");
+  result.BMS_PRE_TRIP_CHECKLIST_STATUS = checklistStatus === "ACTIVE" ? "ACTIVE" : "DRAFT";
   if (
     !Number.isInteger(result.TRUST_PROXY_HOPS) ||
     result.TRUST_PROXY_HOPS < 0 ||

@@ -1,0 +1,26 @@
+import { validateEnv } from './env';
+
+const validEnv = {
+  AUTH_ISSUER: 'https://auth.example.test',
+  AUTH_JWKS_URL: 'https://auth.example.test/.well-known/jwks.json',
+  AUTH_INTERNAL_URL: 'http://auth-service:3000',
+  AUTH_CLIENT_ID: 'bms',
+  AUTH_CLIENT_PRIVATE_KEY: 'test-private-key',
+  DATABASE_URL: 'postgresql://user:password@db:5432/bms',
+};
+
+describe('validateEnv pre-trip checklist status', () => {
+  it('defaults the checklist to draft', () => {
+    expect(validateEnv(validEnv).BMS_PRE_TRIP_CHECKLIST_STATUS).toBe('DRAFT');
+  });
+
+  it('accepts explicit activation', () => {
+    expect(validateEnv({ ...validEnv, BMS_PRE_TRIP_CHECKLIST_STATUS: 'ACTIVE' }).BMS_PRE_TRIP_CHECKLIST_STATUS)
+      .toBe('ACTIVE');
+  });
+
+  it('rejects unsupported status values', () => {
+    expect(() => validateEnv({ ...validEnv, BMS_PRE_TRIP_CHECKLIST_STATUS: 'enabled' }))
+      .toThrow('Invalid environment names: BMS_PRE_TRIP_CHECKLIST_STATUS');
+  });
+});

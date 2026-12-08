@@ -163,6 +163,74 @@ export class BookingService {
     return { updated: result.count };
   }
 
+  /** Flow F Operations handoff; flags the booking and notifies CS without emailing the customer. */
+  async markPreTripNeedsReschedule(bookingId: unknown, failedInspectionId: unknown, actorId: unknown) {
+    if (typeof bookingId !== 'string' || !uuid(bookingId)) throw new BadRequestException('bookingId must be a UUID');
+    if (typeof failedInspectionId !== 'string' || !uuid(failedInspectionId)) throw new BadRequestException('failedInspectionId must be a UUID');
+    if (typeof actorId !== 'string' || !uuid(actorId)) throw new BadRequestException('actorId must be a UUID');
+
+    return this.prisma.$transaction(async (tx) => {
+      const booking = await tx.booking.findUnique({ where: { id: bookingId } });
+      if (!booking) throw new NotFoundException('Booking not found');
+
+      const alreadyFlagged = booking.status === 'Needs Reschedule';
+      const approvalFlagNeeded = booking.rescheduleApprovalRequired !== true;
+      if (!alreadyFlagged && !['Assigned', 'Confirmed', 'Scheduled'].includes(booking.status)) {
+        throw new ConflictException('Booking cannot be marked Needs Reschedule from its current status');
+      }
+      if (!alreadyFlagged || approvalFlagNeeded) {
+        const updated = await tx.booking.updateMany({
+          where: { id: bookingId, status: booking.status, version: booking.version },
+          data: { status: 'Needs Reschedule', rescheduleApprovalRequired: true, version: { increment: 1 } },
+        });
+        if (!updated.count) throw new ConflictException('Booking changed before it could be marked Needs Reschedule');
+      }
+
+      const hrefParams = new URLSearchParams({
+        status: 'Needs Reschedule',
+        rescheduleBookingNo: booking.bookingNo,
+      });
+      const notice = {
+        dedupeKey: `pre-trip-cs-follow-up:${failedInspectionId}`,
+        role: 'CUSTOMER_SUPPORT' as const,
+        actorId,
+        kind: 'booking.pre_trip.needs_reschedule',
+        title: 'Vehicle defect: Admin reschedule approval needed',
+        message: `${booking.bookingNo} · ${booking.client} has an open pre-trip defect hold. Operations confirmed no replacement vehicle is available; Customer Service must submit a reschedule request for Admin approval.`,
+        href: `/cs/bookings?${hrefParams.toString()}`,
+        bookingUuid: bookingId,
+      };
+      const existingNotice = await tx.notification.findUnique({
+        where: { dedupeKey: notice.dedupeKey },
+        select: { id: true, kind: true, href: true },
+      });
+      if (!existingNotice) {
+        await this.notifications.add(tx, [notice]);
+      } else {
+        const linkChanged = existingNotice.href !== notice.href || existingNotice.kind !== notice.kind;
+        await tx.notification.update({
+          where: { id: existingNotice.id },
+          data: {
+            recipientRole: 'CUSTOMER_SUPPORT',
+            recipientUserId: null,
+            actorId,
+            kind: notice.kind,
+            title: notice.title,
+            message: notice.message,
+            href: notice.href,
+            bookingUuid: bookingId,
+            ...(linkChanged ? { createdAt: new Date() } : {}),
+          },
+        });
+        if (linkChanged) {
+          await tx.notificationRead.deleteMany({ where: { notificationId: existingNotice.id } });
+        }
+      }
+
+      return { updated: !alreadyFlagged || approvalFlagNeeded, bookingNo: booking.bookingNo, status: 'Needs Reschedule' };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  }
+
   /** Spec bms/0067: tells each customer once. A failed email never undoes the flag. */
   private async emailFlagged(ids: string[], causes: unknown) {
     const reasons = causes && typeof causes === 'object' && !Array.isArray(causes) ? causes as Record<string, unknown> : {};

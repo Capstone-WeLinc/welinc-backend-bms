@@ -30,9 +30,14 @@ export function jobOrderPageQuery(raw: Record<string, string | undefined>) {
   if (status !== 'All' && status !== 'Pending' && status !== 'Distributed') throw new BadRequestException('status must be All, Pending or Distributed');
   const search = raw.search ?? '';
   if (search.length > 200) throw new BadRequestException('search is too long');
+  const date = raw.date ?? '';
+  const parsedDate = new Date(`${date}T00:00:00.000Z`);
+  if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== date)) {
+    throw new BadRequestException('date must be a valid YYYY-MM-DD date');
+  }
   const page = Number(raw.page ?? 1);
   if (!Number.isInteger(page) || page < 1) throw new BadRequestException('page must be 1 or more');
   const pageSize = raw.pageSize === 'all' ? 'all' as const : Number(raw.pageSize ?? 8);
   if (pageSize !== 'all' && (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1000)) throw new BadRequestException('pageSize must be all or 1 to 1000');
-  return { status: status as 'All' | 'Pending' | 'Distributed', search, page, pageSize };
+  return { status: status as 'All' | 'Pending' | 'Distributed', search, date, page, pageSize };
 }

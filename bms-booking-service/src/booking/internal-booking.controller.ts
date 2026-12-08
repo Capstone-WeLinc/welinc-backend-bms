@@ -43,6 +43,16 @@ export class InternalBookingController {
     return this.bookings.markNeedsReschedule(body?.ids, body?.causes);
   }
 
+  /** Flow F: flags a defect booking and creates its internal CS notification without customer email. */
+  @Post('pre-trip-needs-reschedule')
+  preTripNeedsReschedule(
+    @Body() body: { bookingId?: unknown; failedInspectionId?: unknown; actorId?: unknown },
+    @Headers('x-bms-service-key') key: string,
+  ) {
+    authenticate(key);
+    return this.bookings.markPreTripNeedsReschedule(body?.bookingId, body?.failedInspectionId, body?.actorId);
+  }
+
   @Post('route')
   async route(@Body() body: { pickupAddress?: string; deliveryAddress?: string }, @Headers('x-bms-service-key') key: string) {
     authenticate(key);

@@ -40,6 +40,7 @@ model Booking {
   hasInsurance              Boolean  @default(false) @map("has_insurance")
   permitRequired            Boolean  @default(false) @map("permit_required")
   status                    String   @default("For Plotting") @db.VarChar(40)
+  rescheduleApprovalRequired Boolean @default(false) @map("reschedule_approval_required")
   discrepancyNote           String?  @map("discrepancy_note")
   flagged                   Boolean  @default(false)
   version                   Int      @default(1)

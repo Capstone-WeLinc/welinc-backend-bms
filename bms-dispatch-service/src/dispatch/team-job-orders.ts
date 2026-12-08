@@ -167,6 +167,12 @@ export class TeamJobOrdersService {
     };
   }
 
+  async vehicleLabel(vehicleId: string): Promise<string> {
+    const vehicles = await this.fleet.vehicles().catch(() => []);
+    const vehicle = vehicles.find((item) => String(item.id) === vehicleId);
+    return vehicle ? `${vehicle.plateNumber} ${vehicle.alias ?? ''}`.trim() : vehicleId;
+  }
+
   /** The signed-in team member's job orders: active, confirmed, not cancelled, newest service date first. */
   async mine(userId: string): Promise<{ jobOrders: TeamJobOrder[] }> {
     const assignments = await this.assignments(await this.teamMember(userId));

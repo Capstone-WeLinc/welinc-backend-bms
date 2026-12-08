@@ -49,7 +49,7 @@ const todayInManila = () => new Date().toLocaleDateString('en-CA', { timeZone: '
  * Support moving a booking flagged "Needs Reschedule" (spec bms/0067).
  */
 export const rescheduleUpdate = (date: string): Prisma.BookingUpdateManyMutationInput =>
-  ({ date, status: 'Rescheduled', operationalHold: false, assignmentReference: null, version: { increment: 1 } });
+  ({ date, status: 'Rescheduled', rescheduleApprovalRequired: false, operationalHold: false, assignmentReference: null, version: { increment: 1 } });
 
 @Injectable()
 export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
@@ -217,6 +217,9 @@ export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
     if (!booking) throw new NotFoundException('Booking not found');
     if (booking.status !== 'Needs Reschedule') {
       throw new ConflictException('Only a booking that needs rescheduling can be moved directly. Send a reschedule request instead.');
+    }
+    if (booking.rescheduleApprovalRequired) {
+      throw new ConflictException('This booking requires Admin approval. Submit a reschedule request instead.');
     }
     if (date === booking.date) throw new BadRequestException('Choose a new valid booking date');
     const pending = await this.prisma.bookingChangeRequest.findFirst({ where: { bookingUuid: id, status: 'Pending' }, select: { id: true } });
@@ -484,7 +487,7 @@ export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
 
       const updateData: Prisma.BookingUpdateManyMutationInput = request.type === 'reschedule'
         ? rescheduleUpdate(String(after.date))
-        : { status: 'Cancelled', operationalHold: false, assignmentReference: null, version: { increment: 1 } };
+        : { status: 'Cancelled', rescheduleApprovalRequired: false, operationalHold: false, assignmentReference: null, version: { increment: 1 } };
       const changed = await tx.booking.updateMany({ where: { id: current.id, version: current.version }, data: updateData });
       if (changed.count !== 1) throw new ConflictException('Booking changed since this request; ask CS to submit again');
       await tx.approvalAuditEvent.create({ data: { itemType: 'booking', itemId: id, actorId: actor, action: 'approved', reason: reason.trim() || null } });
