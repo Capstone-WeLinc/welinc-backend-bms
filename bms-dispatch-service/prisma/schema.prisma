@@ -468,3 +468,24 @@ model VrmsExpediteRequest {
   @@index([vehicleId])
   @@map("vrms_expedite_requests")
 }
+
+// Spec bms/0072: VMMS maintenance dates. HELD (short, expires), CONFIRMED (the block), RELEASED, or
+// REPLACED by a later confirm for the same maintenance schedule.
+model VmmsMaintenanceHold {
+  id                    String   @id @db.Uuid
+  holdRequestId         String   @unique @map("hold_request_id") @db.Uuid
+  bodyHash              String   @map("body_hash") @db.Char(64)
+  vehicleId             String   @map("vehicle_id") @db.Uuid
+  plateNumber           String   @map("plate_number") @db.VarChar(40)
+  maintenanceScheduleId String   @map("maintenance_schedule_id") @db.VarChar(80)
+  startDate             String   @map("start_date") @db.VarChar(10)
+  endDate               String   @map("end_date") @db.VarChar(10)
+  state                 String   @db.VarChar(16)
+  expiresAt             DateTime @map("expires_at") @db.Timestamptz(6)
+  workOrderNumber       String?  @map("work_order_number") @db.VarChar(60)
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([vehicleId, endDate])
+  @@map("vmms_maintenance_holds")
+}

@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma.service';
 import { BookingClient, BookingRecord } from '../booking-client.service';
 import { FleetService } from '../fleet/fleet.service';
 import { checkBookingTiming, worstTiming, type TimedBooking, type TimingResult } from './assignment-timing';
+import { assertNoMaintenance, lockTruck } from '../integrations/vmms/maintenance-block';
 import { queueNotifications } from '../notifications/notification-outbox';
 import { assignedNotices, crewAccounts } from '../notifications/dispatch-notices';
 
@@ -403,6 +404,17 @@ export class DispatchService {
     }
   }
 
+  /** Spec bms/0072: writes the trip under the truck's lock, unless maintenance has the date. */
+  private takeTruck<T>(vehicleId: string | null, date: string, write: (tx: Prisma.TransactionClient) => Promise<T>) {
+    return this.prisma.$transaction(async (tx) => {
+      if (vehicleId) {
+        await lockTruck(tx, vehicleId);
+        await assertNoMaintenance(tx, vehicleId, date);
+      }
+      return write(tx);
+    });
+  }
+
   async validateAssignment(id: string, input: Record<string, unknown>) {
     requireUuid(id);
     const { dispatchTime, garage, deliveryType, vehicleId, driverId, helperIds, subcon } = assignmentFields(input);
@@ -429,6 +441,8 @@ export class DispatchService {
       if (!activeGarage) throw new BadRequestException('Garage is unavailable');
     }
     await this.fleet.checkAssignment(vehicleId, driverId, helperIds as string[], String(booking.date ?? ''));
+    // Spec bms/0072: asked here first, so a refused reassignment keeps the team it has
+    if (vehicleId) await assertNoMaintenance(this.prisma, vehicleId, String(booking.date ?? ''));
     if ((await this.bookings.pendingChange(id)).pending) throw new ConflictException('This booking has a pending reschedule or cancellation request');
     const conflict = await this.prisma.dispatchAssignment.findFirst({ where: {
       bookingUuid: { not: id }, serviceDate: booking.date, dispatchTime,
@@ -506,20 +520,20 @@ export class DispatchService {
       if (!['For Plotting', 'Rescheduled'].includes(booking.status) || booking.operationalHold) {
         throw new ConflictException('Booking is no longer ready for assignment');
       }
-      assignment = await this.prisma.dispatchAssignment.update({ where: { id }, data: {
+      assignment = await this.takeTruck(vehicleId, booking.date, (tx) => tx.dispatchAssignment.update({ where: { id }, data: {
         serviceDate: booking.date, dispatchTime, garage, deliveryType, vehicleId, driverId,
         helperIds: helperIds as string[], state: 'PENDING', confirmCommandId: randomUUID(),
         bookingVersion: booking.version, lastError: null,
-      } });
+      } }));
     }
     if (!assignment) {
       try {
-        assignment = await this.prisma.dispatchAssignment.create({ data: {
+        assignment = await this.takeTruck(vehicleId, booking.date, (tx) => tx.dispatchAssignment.create({ data: {
           id, bookingUuid: id, serviceDate: booking.date, dispatchTime, garage, deliveryType,
           vehicleId, driverId, helperIds: helperIds as string[], state: 'PENDING',
           confirmCommandId: randomUUID(), bookingVersion: booking.version,
           createdAt: new Date(), updatedAt: new Date(),
-        } });
+        } }));
       } catch (error) {
         if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
           throw new ConflictException('Vehicle, driver, or booking already has an assignment in this slot');

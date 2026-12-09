@@ -129,6 +129,12 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
     await this.reconcileImpacts(tx, manilaToday());
   }
 
+  /** Spec bms/0072: flags or clears trips as soon as a maintenance block changes. */
+  async applyMaintenance(tx: Prisma.TransactionClient) {
+    await this.acquireEventLock(tx);
+    await this.reconcileImpacts(tx, manilaToday());
+  }
+
   async reconcileFleet(source: 'startup' | 'poll' | 'daily') {
     const now = new Date();
     const today = manilaToday(now);
@@ -293,7 +299,7 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
       select: { bookingUuid: true, vehicleId: true, serviceDate: true },
     });
     const vehicleIds = [...new Set(assignments.flatMap((item) => item.vehicleId ? [item.vehicleId] : []))];
-    const [statuses, lifecycles, profiles, existingImpacts] = await Promise.all([
+    const [statuses, lifecycles, profiles, existingImpacts, blocks] = await Promise.all([
       vehicleIds.length ? tx.vmmsVehicleStatus.findMany({ where: { vehicleId: { in: vehicleIds } } }) : [],
       vehicleIds.length ? tx.vmmsVehicleLifecycle.findMany({ where: { vehicleId: { in: vehicleIds } } }) : [],
       vehicleIds.length ? tx.vehicleDispatchProfile.findMany({
@@ -301,6 +307,9 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
         select: { vehicleId: true, expectedBackAt: true },
       }) : [],
       tx.vmmsWorkImpact.findMany(),
+      vehicleIds.length ? tx.vmmsMaintenanceHold.findMany({
+        where: { vehicleId: { in: vehicleIds }, state: 'CONFIRMED', endDate: { gte: today } },
+      }) : [],
     ]);
     const statusById = new Map(statuses.map((status) => [status.vehicleId, status]));
     const lifecycleById = new Map(lifecycles.map((lifecycle) => [lifecycle.vehicleId, lifecycle]));
@@ -322,6 +331,21 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
         GENERIC_MISSING_CHANGE,
       ].includes(changeType ?? '');
       const unavailableStatus = status?.status === 'UNDER_REPAIR' || status?.status === 'UNDER_MAINTENANCE';
+      // Spec bms/0072: a trip on a confirmed maintenance date clashes whatever the truck's status is today
+      const block = blocks.find((item) => item.vehicleId === assignment.vehicleId
+        && item.startDate <= assignment.serviceDate && assignment.serviceDate <= item.endDate);
+      if (block && !lifecycleAffectsAllTrips) {
+        desired.set(assignment.bookingUuid, {
+          bookingUuid: assignment.bookingUuid,
+          vehicleId: assignment.vehicleId,
+          plateNumber: block.plateNumber,
+          cause: 'UNDER_MAINTENANCE',
+          serviceDate: assignment.serviceDate,
+          windowEnd: block.endDate,
+          reason: `Clashes with maintenance ${block.workOrderNumber}.`,
+        });
+        continue;
+      }
       if (!lifecycleAffectsAllTrips && !unavailableStatus) continue;
       const expectedBack = expectedBackById.get(assignment.vehicleId);
       const hasFutureExpectedBack = Boolean(expectedBack && expectedBack > today);
@@ -378,7 +402,7 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
         dedupeKey: `vmms.impact:${created.id}:${role}`,
         role,
         kind: 'vmms.work_needs_update',
-        title: 'Truck unavailable: trip needs update',
+        title: impact.reason.startsWith('Clashes with maintenance') ? 'Maintenance clash: trip needs update' : 'Truck unavailable: trip needs update',
         message: `${impact.serviceDate} — ${impact.reason} Reassign or reschedule the trip.`,
         href: role === 'OPERATIONS' ? '/operations/scheduling' : '/cs/bookings',
         bookingUuid: impact.bookingUuid,
