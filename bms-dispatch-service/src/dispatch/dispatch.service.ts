@@ -26,7 +26,9 @@ function manilaToday() {
 const SCHEDULE_STATUSES = ['For Plotting', 'Rescheduled', 'Assigned', 'Needs Reschedule'];
 /** Operations' "Next 7 days" and the job orders shown on the dashboard (spec bms/0033). */
 const DASHBOARD_UPCOMING_DAYS = 7;
-const DASHBOARD_JOB_ORDERS = 5;
+/** Jobs counted in the Weekly Job Volume chart: every booking still on the books, not Cancelled. */
+const VOLUME_STATUSES = [...SCHEDULE_STATUSES, 'Completed'];
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const ELIGIBLE_JOB_ORDER_BOOKING_STATUSES = ['Assigned', 'Confirmed', 'Scheduled'];
 
 function addDateDays(dateKey: string, days: number) {
@@ -221,9 +223,11 @@ export class DispatchService {
     await this.catchUpDistributions();
     const today = manilaToday();
     const lastUpcoming = addDateDays(today, DASHBOARD_UPCOMING_DAYS);
-    const [todays, toPlot, vehicles, drivers, helpers] = await Promise.all([
+    const weekStart = addDateDays(today, -((new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7));
+    const [todays, toPlot, weekJobs, vehicles, drivers, helpers] = await Promise.all([
       this.bookings.search({ statuses: SCHEDULE_STATUSES, dateFrom: today, dateTo: today }),
       this.bookings.search({ statuses: ['For Plotting', 'Rescheduled'], dateTo: lastUpcoming }),
+      this.bookings.search({ statuses: VOLUME_STATUSES, dateFrom: weekStart, dateTo: addDateDays(weekStart, 6) }),
       this.fleet.vehicles(), this.fleet.drivers(), this.fleet.helpers(),
     ]);
     const ids = [...new Set([...todays, ...toPlot].map((item) => item.id))];
@@ -246,20 +250,26 @@ export class DispatchService {
         beforeToday: unassigned((date) => date < today),
         nextDays: unassigned((date) => date > today && date <= lastUpcoming),
       },
-      toDistribute: await this.jobOrdersToDistribute(),
+      // Spec bms/0076: only the count; the rows are no longer sent
+      toDistribute: { total: await this.jobOrdersToDistributeCount() },
+      // Spec bms/0076: jobs per day for this Monday to Sunday, for the Operations "Weekly Job Volume" chart
+      weeklyVolume: WEEKDAYS.map((day, index) => {
+        const date = addDateDays(weekStart, index);
+        return { day, date, jobs: weekJobs.filter((item) => String(item.date).slice(0, 10) === date).length };
+      }),
     };
   }
 
   /**
    * Job orders not yet distributed whose assignment is complete, the way the job order list counts
-   * them (any status but Distributed), soonest service date first: the count and the first few.
+   * them (any status but Distributed), soonest service date first: the count.
    */
-  private async jobOrdersToDistribute() {
+  private async jobOrdersToDistributeCount() {
     const orders = await this.prisma.dispatchJobOrder.findMany({
       where: { state: 'ACTIVE', NOT: { status: { equals: 'Distributed', mode: 'insensitive' } } },
       orderBy: [{ serviceDate: 'asc' }, { createdAt: 'desc' }],
     });
-    if (!orders.length) return { total: 0, items: [] };
+    if (!orders.length) return 0;
     const assignments = await this.prisma.dispatchAssignment.findMany({
       where: {
         bookingUuid: { in: orders.map((item) => item.bookingUuid) },
@@ -278,18 +288,7 @@ export class DispatchService {
     const ready = orders.filter((item) => complete.has(item.bookingUuid));
     const bookingById = new Map((await this.bookings.byIds(ready.map((item) => item.bookingUuid))).map((booking) => [booking.id, booking]));
     const eligible = ready.filter((item) => ELIGIBLE_JOB_ORDER_BOOKING_STATUSES.includes(bookingById.get(item.bookingUuid)?.status ?? ''));
-    const shown = eligible.slice(0, DASHBOARD_JOB_ORDERS);
-    return {
-      total: eligible.length,
-      items: shown.map((item) => {
-        const booking = bookingById.get(item.bookingUuid);
-        return {
-          ...item, bookingId: item.bookingIdAlias, bookingNo: booking?.bookingNo ?? null,
-          totalAmount: `₱${Number(booking?.amount ?? 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-          paymentStatus: 'Unknown',
-        };
-      }),
-    };
+    return eligible.length;
   }
 
   async schedule(id: string) {
