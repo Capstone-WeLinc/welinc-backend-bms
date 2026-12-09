@@ -41,6 +41,8 @@ export function route(
     return { owner: "dispatch", path: local, public: false };
   if (/^\/(post-service|daily-sales|collections)(\/|$)/.test(local))
     return { owner: "completion", path: local, public: false };
+  if (/^\/admin\/vmms-utilization(\/|$)/.test(local))
+    return { owner: "completion", path: local, public: false };
   if (/^\/(reports|data)(\/|$)/.test(local))
     return { owner: "analytics", path: local, public: false };
   return null;

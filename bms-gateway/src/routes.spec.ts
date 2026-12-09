@@ -17,6 +17,19 @@ describe("BMS route ownership", () => {
       public: false,
     });
   });
+  it("sends the Admin-only Flow E routes to completion through the authenticated gateway", () => {
+    expect(route("/bms/admin/vmms-utilization")).toEqual({
+      owner: "completion",
+      path: "/admin/vmms-utilization",
+      public: false,
+    });
+    expect(route("/bms/admin/vmms-utilization/generate")).toEqual({
+      owner: "completion",
+      path: "/admin/vmms-utilization/generate",
+      public: false,
+    });
+    expect(route("/bms/admin/vmms-utilization/123/retry")?.public).toBe(false);
+  });
   it("sends crew leave to dispatch without exposing its internal routes", () => {
     expect(route("/bms/crew-leave")).toEqual({ owner: "dispatch", path: "/crew-leave", public: false });
     expect(route("/bms/crew-leave/abc/withdraw")).toEqual({ owner: "dispatch", path: "/crew-leave/abc/withdraw", public: false });

@@ -12,6 +12,7 @@ export type Env = {
   SESSION_COOKIE_SECURE: boolean;
   TRUST_PROXY_HOPS: number;
   BMS_VMMS_FLOW_D_ENABLED: boolean;
+  BMS_VMMS_FLOW_E_ENABLED: boolean;
   SUITE_GATEWAY_INTERNAL_URL?: string;
 };
 export function validateEnv(
@@ -33,15 +34,19 @@ export function validateEnv(
       "AUTH_PUBLIC_URL",
     );
   const flowDEnabled = String(raw.BMS_VMMS_FLOW_D_ENABLED) === "true";
+  const flowEEnabled = String(raw.BMS_VMMS_FLOW_E_ENABLED) === "true";
   const invalid: string[] = hostingIssues(raw, true, "bms", [
     "BOOKING_API_URL",
     "DISPATCH_API_URL",
-    ...(flowDEnabled ? ["SUITE_GATEWAY_INTERNAL_URL"] : []),
+    ...((flowDEnabled || flowEEnabled) ? ["SUITE_GATEWAY_INTERNAL_URL"] : []),
   ]);
   if (raw.BMS_VMMS_FLOW_D_ENABLED !== undefined && !["true", "false"].includes(String(raw.BMS_VMMS_FLOW_D_ENABLED))) {
     invalid.push("BMS_VMMS_FLOW_D_ENABLED");
   }
-  if (flowDEnabled) {
+  if (raw.BMS_VMMS_FLOW_E_ENABLED !== undefined && !["true", "false"].includes(String(raw.BMS_VMMS_FLOW_E_ENABLED))) {
+    invalid.push("BMS_VMMS_FLOW_E_ENABLED");
+  }
+  if (flowDEnabled || flowEEnabled) {
     if (typeof raw.SUITE_GATEWAY_INTERNAL_URL !== "string" || !raw.SUITE_GATEWAY_INTERNAL_URL.trim()) {
       invalid.push("SUITE_GATEWAY_INTERNAL_URL");
     } else {
@@ -85,6 +90,7 @@ export function validateEnv(
   result.SESSION_COOKIE_SECURE = String(raw.SESSION_COOKIE_SECURE) === "true";
   result.TRUST_PROXY_HOPS = Number(raw.TRUST_PROXY_HOPS ?? 1);
   result.BMS_VMMS_FLOW_D_ENABLED = flowDEnabled;
+  result.BMS_VMMS_FLOW_E_ENABLED = flowEEnabled;
   if (
     !Number.isInteger(result.TRUST_PROXY_HOPS) ||
     result.TRUST_PROXY_HOPS < 0 ||

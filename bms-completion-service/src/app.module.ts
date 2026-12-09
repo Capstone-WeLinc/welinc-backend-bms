@@ -16,11 +16,16 @@ import { InternalCompletionController } from './internal-completion.controller';
 import { NotificationOutbox } from './notifications/notification-outbox';
 import { VmmsFlowDClient } from './integrations/vmms/trip-odometer-vmms.client';
 import { TripOdometerVmmsOutboxService } from './integrations/vmms/trip-odometer-vmms-outbox.service';
+import { VmmsFlowEClient } from './integrations/vmms/utilization-vmms.client';
+import { UtilizationVmmsOutboxService } from './integrations/vmms/utilization-vmms-outbox.service';
+import { UtilizationVmmsController } from './integrations/vmms/utilization-vmms.controller';
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }), BmsAuthModule],
-  controllers: [HealthController, CollectionsController, WorkController, AuditController, InternalCompletionController],
+  controllers: [HealthController, CollectionsController, WorkController, AuditController, InternalCompletionController,
+    UtilizationVmmsController],
   providers: [PrismaService, NotificationOutbox, CompletionAuthGuard, BookingClient, DispatchClient,
-    VmmsFlowDClient, TripOdometerVmmsOutboxService, CollectionsService, WorkService, AuditProvider],
+    VmmsFlowDClient, TripOdometerVmmsOutboxService, VmmsFlowEClient, UtilizationVmmsOutboxService,
+    CollectionsService, WorkService, AuditProvider],
 })
 export class AppModule {}

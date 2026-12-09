@@ -3,6 +3,9 @@ import { ConflictException, Injectable, NotFoundException, ServiceUnavailableExc
 export type BookingRecord = {
   id: string; bookingId: string; bookingNo: string; client: string; service: string;
   date: string; status: string; version: number; amount: string | number | null;
+  address?: string | null;
+  pickupAddress?: string | null; deliveryAddress?: string | null;
+  pickupLandmark?: string | null; deliveryLandmark?: string | null;
   downpayment?: string | number | null;
   protectiveMaterials: string[];
   requestedPaymentMethod?: string | null;
@@ -80,6 +83,12 @@ export class BookingClient {
   }
   /** Spec bms/0039: the protective materials catalog's active items and prices, for post-service add-ons. */
   protectiveMaterials() { return this.request<{ name: string; price: number }[]>('/internal/booking/protective-materials'); }
+  route(pickupAddress: string, deliveryAddress: string) {
+    return this.request<{ distanceKm: number; durationMin: number }>('/internal/booking/route', 'POST', {
+      pickupAddress,
+      deliveryAddress,
+    });
+  }
   command(id: string, body: Record<string, unknown>) {
     return this.request<{ applied: boolean; duplicate: boolean; version: number; status: string }>(
       `/internal/booking/${encodeURIComponent(id)}/commands`, 'POST', body);
