@@ -7,49 +7,49 @@ datasource db {
 }
 
 model WorkOutcome {
-  bookingUuid       String   @id @map("booking_uuid") @db.Uuid
-  bookingIdAlias    String   @unique @map("booking_id_alias") @db.VarChar(50)
-  bookingNo         String   @map("booking_no") @db.VarChar(50)
-  client            String   @db.VarChar(200)
-  service           String   @db.VarChar(100)
-  serviceDate       String   @map("service_date")
-  amountDue         Decimal? @map("amount_due") @db.Decimal(10, 2)
-  status            String   @default("PENDING") @db.VarChar(32)
-  postServiceStatus String   @default("Pending Review") @map("post_service_status") @db.VarChar(50)
-  arrivalTime       String?  @map("arrival_time") @db.VarChar(20)
-  additionalMaterials String[] @default([]) @map("additional_materials")
-  issueReported     Boolean  @default(false) @map("issue_reported")
-  issueDetails      String?  @map("issue_details")
-  completionNotes   String?  @map("completion_notes")
+  bookingUuid                String    @id @map("booking_uuid") @db.Uuid
+  bookingIdAlias             String    @unique @map("booking_id_alias") @db.VarChar(50)
+  bookingNo                  String    @map("booking_no") @db.VarChar(50)
+  client                     String    @db.VarChar(200)
+  service                    String    @db.VarChar(100)
+  serviceDate                String    @map("service_date")
+  amountDue                  Decimal?  @map("amount_due") @db.Decimal(10, 2)
+  status                     String    @default("PENDING") @db.VarChar(32)
+  postServiceStatus          String    @default("Pending Review") @map("post_service_status") @db.VarChar(50)
+  arrivalTime                String?   @map("arrival_time") @db.VarChar(20)
+  additionalMaterials        String[]  @default([]) @map("additional_materials")
+  issueReported              Boolean   @default(false) @map("issue_reported")
+  issueDetails               String?   @map("issue_details")
+  completionNotes            String?   @map("completion_notes")
   // Customer Support closed the record (spec bms/0039). Kept apart from postServiceStatus, so a
   // record with an issue keeps showing "Issue Reported" once finalized. Set only by the CS finalize.
-  finalized         Boolean  @default(false)
-  finalizedBy       String?  @map("finalized_by") @db.Uuid
-  finalizedAt       DateTime? @map("finalized_at") @db.Timestamptz(6)
+  finalized                  Boolean   @default(false)
+  finalizedBy                String?   @map("finalized_by") @db.Uuid
+  finalizedAt                DateTime? @map("finalized_at") @db.Timestamptz(6)
   // The add-ons availed during the trip, priced from booking's catalog when saved (spec bms/0039):
   // [{ name, price }]. Their sum is added to the booking amount as the amount to collect.
-  addOnItems        Json     @default("[]") @map("add_on_items")
-  addOnTotal        Decimal  @default(0) @map("add_on_total") @db.Decimal(12, 2)
+  addOnItems                 Json      @default("[]") @map("add_on_items")
+  addOnTotal                 Decimal   @default(0) @map("add_on_total") @db.Decimal(12, 2)
   // A driver's form from the mobile app (spec bms/0022). The driver is never stored as finalizedBy.
-  submittedBy       String?  @map("submitted_by") @db.Uuid
-  submittedAt       DateTime? @map("submitted_at") @db.Timestamptz(6)
+  submittedBy                String?   @map("submitted_by") @db.Uuid
+  submittedAt                DateTime? @map("submitted_at") @db.Timestamptz(6)
   // What the driver reports the client paid with; it only pre-fills Daily Sales, never a collection.
-  reportedPaymentMethod String? @map("reported_payment_method") @db.VarChar(20)
-  reportedAddOnPayment  String? @map("reported_add_on_payment") @db.VarChar(20)
-  reportedOdometerKm    Decimal? @map("reported_odometer_km") @db.Decimal(12, 2)
-  reportedVmmsVehicleId String?  @map("reported_vmms_vehicle_id") @db.Uuid
+  reportedPaymentMethod      String?   @map("reported_payment_method") @db.VarChar(20)
+  reportedAddOnPayment       String?   @map("reported_add_on_payment") @db.VarChar(20)
+  reportedOdometerKm         Decimal?  @map("reported_odometer_km") @db.Decimal(12, 2)
+  reportedVmmsVehicleId      String?   @map("reported_vmms_vehicle_id") @db.Uuid
   reportedOdometerReceivedAt DateTime? @map("reported_odometer_received_at") @db.Timestamptz(6)
-  flowDEligible         Boolean  @default(false) @map("flow_d_eligible")
-  returnedAt            DateTime? @map("returned_at") @db.Timestamptz(6)
-  returnedBy            String? @map("returned_by") @db.Uuid
-  returnReason          String? @map("return_reason") @db.VarChar(500)
+  flowDEligible              Boolean   @default(false) @map("flow_d_eligible")
+  returnedAt                 DateTime? @map("returned_at") @db.Timestamptz(6)
+  returnedBy                 String?   @map("returned_by") @db.Uuid
+  returnReason               String?   @map("return_reason") @db.VarChar(500)
   // Who saved last (driver or web), so a driver's resubmission can't silently replace an office edit.
-  lastEditedBy      String?  @map("last_edited_by") @db.Uuid
-  confirmCommandId  String?  @map("confirm_command_id") @db.Uuid
-  bookingVersion    Int?     @map("booking_version")
-  lastError         String?  @map("last_error")
-  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  lastEditedBy               String?   @map("last_edited_by") @db.Uuid
+  confirmCommandId           String?   @map("confirm_command_id") @db.Uuid
+  bookingVersion             Int?      @map("booking_version")
+  lastError                  String?   @map("last_error")
+  createdAt                  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   // The analytics projection asks for the work outcomes changed since its last run (spec bms/0037)
   @@index([updatedAt])
@@ -78,38 +78,77 @@ model FlowDOdometerOutbox {
   @@map("bms_trip_odometer_vmms_outbox")
 }
 
+model FlowEUtilizationOutbox {
+  eventId            String    @id @map("event_id") @db.Uuid
+  summaryId          String    @map("summary_id") @db.Uuid
+  revision           Int
+  vmmsVehicleId      String    @map("vmms_vehicle_id") @db.Uuid
+  periodStart        String    @map("period_start") @db.VarChar(10)
+  periodEnd          String    @map("period_end") @db.VarChar(10)
+  completedTripCount Int       @map("completed_trip_count")
+  totalDistanceKm    Decimal?  @map("total_distance_km") @db.Decimal(12, 3)
+  payload            Json
+  status             String    @default("BLOCKED") @db.VarChar(12)
+  blockReason        String?   @map("block_reason") @db.VarChar(80)
+  attempts           Int       @default(0)
+  firstTriedAt       DateTime? @map("first_tried_at") @db.Timestamptz(6)
+  nextAttemptAt      DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lockedUntil        DateTime? @map("locked_until") @db.Timestamptz(6)
+  lastStatusCode     Int?      @map("last_status_code")
+  lastError          String?   @map("last_error") @db.VarChar(500)
+  deliveredAt        DateTime? @map("delivered_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([summaryId, revision])
+  @@unique([vmmsVehicleId, periodStart, periodEnd, revision])
+  @@index([status, nextAttemptAt])
+  @@map("bms_utilization_vmms_outbox")
+}
+
+model FlowETripDistanceSnapshot {
+  bookingUuid   String   @map("booking_uuid") @db.Uuid
+  vmmsVehicleId String   @map("vmms_vehicle_id") @db.Uuid
+  completedAt   DateTime @map("completed_at") @db.Timestamptz(6)
+  distanceKm    Decimal  @map("distance_km") @db.Decimal(12, 3)
+  capturedAt    DateTime @default(now()) @map("captured_at") @db.Timestamptz(6)
+
+  @@id([bookingUuid, vmmsVehicleId])
+  @@index([vmmsVehicleId, completedAt])
+  @@map("bms_flow_e_trip_distance_snapshots")
+}
+
 model Collection {
-  id               String   @id @default(uuid()) @db.Uuid
-  idempotencyKey   String   @unique @map("idempotency_key") @db.Uuid
-  sourceKey        String?  @unique @map("source_key") @db.VarChar(100)
-  bookingUuid      String   @map("booking_uuid") @db.Uuid
-  bookingIdAlias   String   @map("booking_id_alias") @db.VarChar(50)
-  bookingNo        String   @map("booking_no") @db.VarChar(50)
-  clientName       String   @map("client_name") @db.VarChar(200)
-  garage           String   @default("Unassigned") @db.VarChar(120)
-  deliveryType     String   @default("Inhouse") @map("delivery_type") @db.VarChar(20)
-  plateNumber      String   @default("N/A") @map("plate_number") @db.VarChar(20)
-  assignedTeam     String   @default("Unassigned") @map("assigned_team") @db.VarChar(100)
-  amount           Decimal  @db.Decimal(10, 2)
-  method           String   @db.VarChar(20)
-  reference        String   @db.VarChar(100)
-  collectedAt      DateTime @map("collected_at") @db.Timestamptz(6)
-  businessDate     String   @map("business_date") @db.VarChar(10)
-  status           String   @default("PENDING") @db.VarChar(20)
-  recordedBy       String   @map("recorded_by") @db.Uuid
-  verifiedBy       String?  @map("verified_by") @db.Uuid
-  verifiedAt       DateTime? @map("verified_at") @db.Timestamptz(6)
-  rejectedBy       String?  @map("rejected_by") @db.Uuid
-  rejectedAt       DateTime? @map("rejected_at") @db.Timestamptz(6)
-  decisionReason   String?  @map("decision_reason") @db.VarChar(500)
-  submittedAt      DateTime @default(now()) @map("submitted_at") @db.Timestamptz(6)
-  paymentCommandId String?  @map("payment_command_id") @db.Uuid
-  paymentExpectedVersion Int? @map("payment_expected_version")
-  projectionError  String?  @map("projection_error")
-  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id                     String          @id @default(uuid()) @db.Uuid
+  idempotencyKey         String          @unique @map("idempotency_key") @db.Uuid
+  sourceKey              String?         @unique @map("source_key") @db.VarChar(100)
+  bookingUuid            String          @map("booking_uuid") @db.Uuid
+  bookingIdAlias         String          @map("booking_id_alias") @db.VarChar(50)
+  bookingNo              String          @map("booking_no") @db.VarChar(50)
+  clientName             String          @map("client_name") @db.VarChar(200)
+  garage                 String          @default("Unassigned") @db.VarChar(120)
+  deliveryType           String          @default("Inhouse") @map("delivery_type") @db.VarChar(20)
+  plateNumber            String          @default("N/A") @map("plate_number") @db.VarChar(20)
+  assignedTeam           String          @default("Unassigned") @map("assigned_team") @db.VarChar(100)
+  amount                 Decimal         @db.Decimal(10, 2)
+  method                 String          @db.VarChar(20)
+  reference              String          @db.VarChar(100)
+  collectedAt            DateTime        @map("collected_at") @db.Timestamptz(6)
+  businessDate           String          @map("business_date") @db.VarChar(10)
+  status                 String          @default("PENDING") @db.VarChar(20)
+  recordedBy             String          @map("recorded_by") @db.Uuid
+  verifiedBy             String?         @map("verified_by") @db.Uuid
+  verifiedAt             DateTime?       @map("verified_at") @db.Timestamptz(6)
+  rejectedBy             String?         @map("rejected_by") @db.Uuid
+  rejectedAt             DateTime?       @map("rejected_at") @db.Timestamptz(6)
+  decisionReason         String?         @map("decision_reason") @db.VarChar(500)
+  submittedAt            DateTime        @default(now()) @map("submitted_at") @db.Timestamptz(6)
+  paymentCommandId       String?         @map("payment_command_id") @db.Uuid
+  paymentExpectedVersion Int?            @map("payment_expected_version")
+  projectionError        String?         @map("projection_error")
+  createdAt              DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   // Spec bms/0037: set by Prisma on every write, for the analytics projection's "changed since"
-  changedAt        DateTime @default(now()) @updatedAt @map("changed_at") @db.Timestamptz(6)
-  refundRequests   RefundRequest[]
+  changedAt              DateTime        @default(now()) @updatedAt @map("changed_at") @db.Timestamptz(6)
+  refundRequests         RefundRequest[]
 
   @@index([businessDate, status])
   @@index([bookingUuid])
@@ -118,22 +157,22 @@ model Collection {
 }
 
 model RefundRequest {
-  id             String   @id @default(uuid()) @db.Uuid
-  collectionId   String   @map("collection_id") @db.Uuid
+  id             String     @id @default(uuid()) @db.Uuid
+  collectionId   String     @map("collection_id") @db.Uuid
   collection     Collection @relation(fields: [collectionId], references: [id], onDelete: Restrict)
-  bookingUuid    String   @map("booking_uuid") @db.Uuid
-  bookingNo      String   @map("booking_no") @db.VarChar(50)
-  clientName     String   @map("client_name") @db.VarChar(200)
-  amount         Decimal  @db.Decimal(10, 2)
-  reason         String   @db.VarChar(500)
-  status         String   @default("Requested") @db.VarChar(20)
-  requestedBy    String   @map("requested_by") @db.Uuid
-  requestedAt    DateTime @default(now()) @map("requested_at") @db.Timestamptz(6)
-  decidedBy      String?  @map("decided_by") @db.Uuid
-  decidedAt      DateTime? @map("decided_at") @db.Timestamptz(6)
-  decisionReason String?  @map("decision_reason") @db.VarChar(500)
-  refundId       String?  @unique @map("refund_id") @db.Uuid
-  refund         Refund?  @relation(fields: [refundId], references: [id], onDelete: SetNull)
+  bookingUuid    String     @map("booking_uuid") @db.Uuid
+  bookingNo      String     @map("booking_no") @db.VarChar(50)
+  clientName     String     @map("client_name") @db.VarChar(200)
+  amount         Decimal    @db.Decimal(10, 2)
+  reason         String     @db.VarChar(500)
+  status         String     @default("Requested") @db.VarChar(20)
+  requestedBy    String     @map("requested_by") @db.Uuid
+  requestedAt    DateTime   @default(now()) @map("requested_at") @db.Timestamptz(6)
+  decidedBy      String?    @map("decided_by") @db.Uuid
+  decidedAt      DateTime?  @map("decided_at") @db.Timestamptz(6)
+  decisionReason String?    @map("decision_reason") @db.VarChar(500)
+  refundId       String?    @unique @map("refund_id") @db.Uuid
+  refund         Refund?    @relation(fields: [refundId], references: [id], onDelete: SetNull)
 
   @@index([status, requestedAt])
   @@index([requestedBy, requestedAt])
@@ -162,23 +201,23 @@ model ApprovalEventReceipt {
 }
 
 model Refund {
-  id           String   @id @default(uuid()) @db.Uuid
-  idempotencyKey String @unique @map("idempotency_key") @db.Uuid
-  collectionId String   @map("collection_id") @db.Uuid
-  amount       Decimal  @db.Decimal(10, 2)
-  reason       String   @db.VarChar(500)
-  refundedAt   DateTime @map("refunded_at") @db.Timestamptz(6)
-  businessDate String   @map("business_date") @db.VarChar(10)
-  approvedBy   String   @map("approved_by") @db.Uuid
-  paymentCommandId String? @map("payment_command_id") @db.Uuid
-  paymentExpectedVersion Int? @map("payment_expected_version")
-  desiredPaymentHold Boolean @default(false) @map("desired_payment_hold")
-  projectionState String @default("PENDING") @map("projection_state") @db.VarChar(20)
-  projectionError String? @map("projection_error")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id                     String         @id @default(uuid()) @db.Uuid
+  idempotencyKey         String         @unique @map("idempotency_key") @db.Uuid
+  collectionId           String         @map("collection_id") @db.Uuid
+  amount                 Decimal        @db.Decimal(10, 2)
+  reason                 String         @db.VarChar(500)
+  refundedAt             DateTime       @map("refunded_at") @db.Timestamptz(6)
+  businessDate           String         @map("business_date") @db.VarChar(10)
+  approvedBy             String         @map("approved_by") @db.Uuid
+  paymentCommandId       String?        @map("payment_command_id") @db.Uuid
+  paymentExpectedVersion Int?           @map("payment_expected_version")
+  desiredPaymentHold     Boolean        @default(false) @map("desired_payment_hold")
+  projectionState        String         @default("PENDING") @map("projection_state") @db.VarChar(20)
+  projectionError        String?        @map("projection_error")
+  createdAt              DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
   // Spec bms/0037: set by Prisma on every write, for the analytics projection's "changed since"
-  changedAt    DateTime @default(now()) @updatedAt @map("changed_at") @db.Timestamptz(6)
-  approvalRequest RefundRequest?
+  changedAt              DateTime       @default(now()) @updatedAt @map("changed_at") @db.Timestamptz(6)
+  approvalRequest        RefundRequest?
 
   @@index([collectionId])
   @@index([businessDate])
@@ -196,25 +235,25 @@ model DailySubmission {
 }
 
 model DailySalesTransaction {
-  id           String   @id @default(uuid()) @db.Uuid
-  bookingUuid  String   @unique @map("booking_uuid") @db.Uuid
-  bookingId    String   @map("booking_id") @db.VarChar(50)
-  bookingNo    String   @map("booking_no") @db.VarChar(50)
-  clientName   String   @map("client_name") @db.VarChar(200)
-  reportDate   String   @map("report_date") @db.VarChar(10)
-  finalizedAt  DateTime @map("finalized_at") @db.Timestamptz(6)
-  finalizedBy  String   @map("finalized_by") @db.Uuid
-  bookingAmount Decimal @map("booking_amount") @db.Decimal(12, 2)
-  addOnAmount  Decimal  @map("add_on_amount") @db.Decimal(12, 2)
-  totalAmount  Decimal  @map("total_amount") @db.Decimal(12, 2)
-  bookingMethod String  @map("booking_method") @db.VarChar(20)
-  addOnMethod  String?  @map("add_on_method") @db.VarChar(20)
-  garage       String   @default("Unassigned") @db.VarChar(120)
-  deliveryType String   @default("Inhouse") @map("delivery_type") @db.VarChar(20)
-  plateNumber  String   @default("N/A") @map("plate_number") @db.VarChar(20)
-  assignedTeam String   @default("Unassigned") @map("assigned_team") @db.VarChar(100)
-  issueReported Boolean @default(false) @map("issue_reported")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id            String   @id @default(uuid()) @db.Uuid
+  bookingUuid   String   @unique @map("booking_uuid") @db.Uuid
+  bookingId     String   @map("booking_id") @db.VarChar(50)
+  bookingNo     String   @map("booking_no") @db.VarChar(50)
+  clientName    String   @map("client_name") @db.VarChar(200)
+  reportDate    String   @map("report_date") @db.VarChar(10)
+  finalizedAt   DateTime @map("finalized_at") @db.Timestamptz(6)
+  finalizedBy   String   @map("finalized_by") @db.Uuid
+  bookingAmount Decimal  @map("booking_amount") @db.Decimal(12, 2)
+  addOnAmount   Decimal  @map("add_on_amount") @db.Decimal(12, 2)
+  totalAmount   Decimal  @map("total_amount") @db.Decimal(12, 2)
+  bookingMethod String   @map("booking_method") @db.VarChar(20)
+  addOnMethod   String?  @map("add_on_method") @db.VarChar(20)
+  garage        String   @default("Unassigned") @db.VarChar(120)
+  deliveryType  String   @default("Inhouse") @map("delivery_type") @db.VarChar(20)
+  plateNumber   String   @default("N/A") @map("plate_number") @db.VarChar(20)
+  assignedTeam  String   @default("Unassigned") @map("assigned_team") @db.VarChar(100)
+  issueReported Boolean  @default(false) @map("issue_reported")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@index([reportDate])
   @@map("daily_sales_transactions")
@@ -248,14 +287,15 @@ model AuditEvent {
 }
 
 model DemoSeedRecord {
- datasetKey String @map("dataset_key") @db.VarChar(60)
- tableName String @map("table_name") @db.VarChar(60)
- recordId String @map("record_id") @db.VarChar(80)
- bookingUuid String @map("booking_uuid") @db.Uuid
- rowHash String @map("row_hash") @db.Char(64)
- @@id([tableName,recordId])
- @@index([datasetKey,bookingUuid], map:"bms_demo_seed_records_dataset_idx")
- @@map("bms_demo_seed_records")
+  datasetKey  String @map("dataset_key") @db.VarChar(60)
+  tableName   String @map("table_name") @db.VarChar(60)
+  recordId    String @map("record_id") @db.VarChar(80)
+  bookingUuid String @map("booking_uuid") @db.Uuid
+  rowHash     String @map("row_hash") @db.Char(64)
+
+  @@id([tableName, recordId])
+  @@index([datasetKey, bookingUuid], map: "bms_demo_seed_records_dataset_idx")
+  @@map("bms_demo_seed_records")
 }
 
 // Notifications for the booking service's bell (spec bms/0021), written in the same transaction as
