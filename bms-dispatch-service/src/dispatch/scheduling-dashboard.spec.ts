@@ -61,16 +61,25 @@ describe('scheduling dashboard', () => {
     expect(asked).toEqual([
       { statuses: ['For Plotting', 'Rescheduled', 'Assigned', 'Needs Reschedule'], dateFrom: today, dateTo: today },
       { statuses: ['For Plotting', 'Rescheduled'], dateTo: shift(7) },
+      expect.objectContaining({ statuses: ['For Plotting', 'Rescheduled', 'Assigned', 'Needs Reschedule', 'Completed'] }),
     ]);
     expect(bookingClient.list).not.toHaveBeenCalled();
   });
 
-  it('counts job orders to distribute with a complete assignment, and formats only the first few', async () => {
+  it('counts job orders to distribute with a complete assignment, without sending the rows', async () => {
     const { service, bookingClient } = setup();
     const { toDistribute } = await service.schedulingDashboard();
     // jo-c's booking 6 has no confirmed assignment, so it isn't ready
-    expect(toDistribute.total).toBe(1);
-    expect(toDistribute.items.map((item) => [item.jobOrderNo, item.bookingNo, item.totalAmount])).toEqual([['JO-A', 'BN-1', '₱1,000.00']]);
+    expect(toDistribute).toEqual({ total: 1 });
     expect(bookingClient.byIds).toHaveBeenCalledWith([uuid(1), uuid(5)]);
+  });
+
+  // covers: spec bms/0076 (Weekly Job Volume)
+  it('counts the jobs of each day of this Monday to Sunday week', async () => {
+    const { service } = setup();
+    const { weeklyVolume } = await service.schedulingDashboard();
+    expect(weeklyVolume.map((item) => item.day)).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
+    expect(weeklyVolume[0].date <= today && today <= weeklyVolume[6].date).toBe(true);
+    expect(weeklyVolume.find((item) => item.date === today)?.jobs).toBe(2);
   });
 });
