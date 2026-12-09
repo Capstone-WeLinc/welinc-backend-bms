@@ -11,6 +11,8 @@ export type Env = {
   AUTH_PUBLIC_URL: string;
   SESSION_COOKIE_SECURE: boolean;
   TRUST_PROXY_HOPS: number;
+  BMS_VMMS_FLOW_D_ENABLED: boolean;
+  SUITE_GATEWAY_INTERNAL_URL?: string;
 };
 export function validateEnv(
   raw: Record<string, unknown>,
@@ -30,7 +32,32 @@ export function validateEnv(
       "PORTAL_URL",
       "AUTH_PUBLIC_URL",
     );
-  const invalid: string[] = hostingIssues(raw, true, "bms", ["BOOKING_API_URL", "DISPATCH_API_URL"]);
+  const flowDEnabled = String(raw.BMS_VMMS_FLOW_D_ENABLED) === "true";
+  const invalid: string[] = hostingIssues(raw, true, "bms", [
+    "BOOKING_API_URL",
+    "DISPATCH_API_URL",
+    ...(flowDEnabled ? ["SUITE_GATEWAY_INTERNAL_URL"] : []),
+  ]);
+  if (raw.BMS_VMMS_FLOW_D_ENABLED !== undefined && !["true", "false"].includes(String(raw.BMS_VMMS_FLOW_D_ENABLED))) {
+    invalid.push("BMS_VMMS_FLOW_D_ENABLED");
+  }
+  if (flowDEnabled) {
+    if (typeof raw.SUITE_GATEWAY_INTERNAL_URL !== "string" || !raw.SUITE_GATEWAY_INTERNAL_URL.trim()) {
+      invalid.push("SUITE_GATEWAY_INTERNAL_URL");
+    } else {
+      try {
+        const gateway = new URL(raw.SUITE_GATEWAY_INTERNAL_URL);
+        const localHost = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"].includes(gateway.hostname) ||
+          gateway.hostname.endsWith(".localhost");
+        if (!["http:", "https:"].includes(gateway.protocol) ||
+          (raw.NODE_ENV === "production" && (gateway.protocol !== "https:" || localHost))) {
+          invalid.push("SUITE_GATEWAY_INTERNAL_URL");
+        }
+      } catch {
+        invalid.push("SUITE_GATEWAY_INTERNAL_URL");
+      }
+    }
+  }
   for (const key of required)
     if (typeof raw[key] !== "string" || !(raw[key] as string).trim())
       invalid.push(key);
@@ -57,6 +84,7 @@ export function validateEnv(
     invalid.push("SESSION_COOKIE_SECURE");
   result.SESSION_COOKIE_SECURE = String(raw.SESSION_COOKIE_SECURE) === "true";
   result.TRUST_PROXY_HOPS = Number(raw.TRUST_PROXY_HOPS ?? 1);
+  result.BMS_VMMS_FLOW_D_ENABLED = flowDEnabled;
   if (
     !Number.isInteger(result.TRUST_PROXY_HOPS) ||
     result.TRUST_PROXY_HOPS < 0 ||

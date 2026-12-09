@@ -2,11 +2,12 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma.service';
 import { BookingClient, BookingRecord } from '../booking-client.service';
-import { DispatchClient } from '../dispatch-client.service';
+import { DispatchClient, type DispatchTripContext } from '../dispatch-client.service';
 import { queueNotifications } from '../notifications/notification-outbox';
 import { postServiceReadyNotices } from '../notifications/completion-notices';
-import type { WorkOutcome } from '@prisma/client';
+import type { FlowDOdometerOutbox, WorkOutcome } from '@prisma/client';
 import { amountDueCents, postServiceStatusOf, priceAddOns, storedAddOns } from './post-service-rules';
+import { TripOdometerVmmsOutboxService } from '../integrations/vmms/trip-odometer-vmms-outbox.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -17,6 +18,7 @@ const REPORTED_ADD_ON_PAYMENT: Record<string, string> = { ...REPORTED_PAYMENT, C
 /** What a driver's form adds to a save, besides the shared post-service fields. */
 type TeamSubmission = {
   baseVersion: string | null; submittedAt: Date | null;
+  reportedVmmsVehicleId: string | null; reportedOdometerReceivedAt: Date;
   reportedPaymentMethod: string | null; reportedAddOnPayment: string | null;
   reportedOdometerKm: number | null;
 };
@@ -63,7 +65,12 @@ export interface PostServicePageQuery {
 
 @Injectable()
 export class WorkService {
-  constructor(private readonly prisma: PrismaService, private readonly bookings: BookingClient, private readonly dispatch: DispatchClient) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly bookings: BookingClient,
+    private readonly dispatch: DispatchClient,
+    private readonly flowDOutbox: TripOdometerVmmsOutboxService,
+  ) {}
 
   private isCancelled(booking: BookingRecord) {
     return /^cancelled?$/i.test(String(booking.status).trim());
@@ -82,31 +89,46 @@ export class WorkService {
     }
   }
 
-  private async format(booking: BookingRecord) {
-    return (await this.formatMany([booking]))[0];
+  private async format(booking: BookingRecord, includeVmmsOdometerHandoff = false) {
+    return (await this.formatMany([booking], includeVmmsOdometerHandoff))[0];
   }
 
   /**
    * Spec bms/0038: post-service rows for many bookings with three queries (work outcomes, verified
    * collections in creation order, their synced refunds) instead of two or three per booking.
    */
-  private async formatMany(bookings: BookingRecord[]) {
+  private async formatMany(bookings: BookingRecord[], includeVmmsOdometerHandoff = false) {
     if (!bookings.length) return [];
     const ids = bookings.map((booking) => booking.id);
     const [outcomes, collections] = await Promise.all([
       this.prisma.workOutcome.findMany({ where: { bookingUuid: { in: ids } } }),
       this.prisma.collection.findMany({ where: { bookingUuid: { in: ids }, status: 'VERIFIED' }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] }),
     ]);
+    const handoffs = includeVmmsOdometerHandoff ? await this.prisma.flowDOdometerOutbox.findMany({
+      where: { bookingUuid: { in: ids } },
+      select: {
+        bookingUuid: true, status: true, blockReason: true,
+        attempts: true, lastStatusCode: true, lastError: true, createdAt: true, deliveredAt: true,
+      },
+    }) : [];
     const refunds = collections.length ? await this.prisma.refund.findMany({
       where: { collectionId: { in: collections.map((item) => item.id) }, projectionState: 'SYNCED' },
     }) : [];
     const outcomeBy = new Map(outcomes.map((outcome) => [outcome.bookingUuid, outcome]));
+    const handoffBy = new Map(handoffs.map((handoff) => [handoff.bookingUuid, handoff]));
     const collectionsBy = new Map<string, typeof collections>();
     for (const item of collections) collectionsBy.set(item.bookingUuid, [...(collectionsBy.get(item.bookingUuid) ?? []), item]);
     return bookings.map((booking) => {
       const own = collectionsBy.get(booking.id) ?? [];
       const ownIds = new Set(own.map((item) => item.id));
-      return this.formatRow(booking, outcomeBy.get(booking.id) ?? null, own, refunds.filter((item) => ownIds.has(item.collectionId)));
+      return this.formatRow(
+        booking,
+        outcomeBy.get(booking.id) ?? null,
+        own,
+        refunds.filter((item) => ownIds.has(item.collectionId)),
+        handoffBy.get(booking.id) ?? null,
+        includeVmmsOdometerHandoff,
+      );
     });
   }
 
@@ -115,6 +137,8 @@ export class WorkService {
     outcome: WorkOutcome | null,
     collections: { amount: unknown; method: string }[],
     refunds: { amount: unknown }[],
+    handoff: Pick<FlowDOdometerOutbox, 'status' | 'blockReason' | 'attempts' | 'lastStatusCode' | 'lastError' | 'createdAt' | 'deliveredAt'> | null,
+    includeVmmsOdometerHandoff: boolean,
   ) {
     const paid = collections.reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0) -
       refunds.reduce((sum, item) => sum + Math.round(Number(item.amount) * 100), 0);
@@ -145,6 +169,17 @@ export class WorkService {
       reportedPaymentMethod: outcome?.reportedPaymentMethod ?? null,
       reportedAddOnPayment: outcome?.reportedAddOnPayment ?? null,
       reportedOdometerKm: outcome?.reportedOdometerKm == null ? null : Number(outcome.reportedOdometerKm),
+      reportedOdometerReceivedAt: outcome?.reportedOdometerReceivedAt ?? null,
+      ...(includeVmmsOdometerHandoff && { vmmsOdometerHandoff: handoff ? {
+        status: handoff.status,
+        blockReason: handoff.blockReason,
+        attempts: handoff.attempts,
+        lastStatusCode: handoff.lastStatusCode,
+        lastError: handoff.lastError,
+        createdAt: handoff.createdAt,
+        deliveredAt: handoff.deliveredAt,
+        retryAvailable: this.flowDOutbox.isDeliveryEnabled() && handoff.status === 'FAILED',
+      } : null }),
       returnedAt: outcome?.returnedAt ?? null, returnedBy: outcome?.returnedBy ?? null,
       returnReason: outcome?.returnReason ?? null,
       // The record as read, sent back on finalize so CS finalizes what it saw
@@ -152,7 +187,7 @@ export class WorkService {
     };
   }
 
-  async list() {
+  async list(includeVmmsOdometerHandoff = false) {
     const [bookings, readyUuids, submittedWork] = await Promise.all([
       this.bookings.list(),
       this.dispatch.postServiceReadyBookingUuids(),
@@ -167,14 +202,14 @@ export class WorkService {
       .map((work) => work.bookingUuid));
     return this.formatMany(bookings.filter((item) =>
       ready.has(item.id) && submitted.has(item.id) && !this.isCancelled(item),
-    ));
+    ), includeVmmsOdometerHandoff);
   }
 
   /**
    * Spec bms/0042: the rows list() would give for these bookings only (ready in dispatch, report
    * submitted, not cancelled), for the Job Order page's amounts and payment status, one page at a time.
    */
-  async forBookings(ids: unknown) {
+  async forBookings(ids: unknown, includeVmmsOdometerHandoff = false) {
     if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id))) {
       throw new BadRequestException('bookingUuids must be up to 1000 booking UUIDs');
     }
@@ -193,7 +228,7 @@ export class WorkService {
       .map((work) => work.bookingUuid));
     return this.formatMany(bookings.filter((item) =>
       ready.has(item.id) && submitted.has(item.id) && !this.isCancelled(item),
-    ));
+    ), includeVmmsOdometerHandoff);
   }
 
   /**
@@ -203,7 +238,7 @@ export class WorkService {
    * booking first. Only the summaries needed to filter are read for every record; full rows are
    * built for the page shown (or every filtered row, for "All rows" and exports).
    */
-  async page(query: PostServicePageQuery) {
+  async page(query: PostServicePageQuery, includeVmmsOdometerHandoff = false) {
     const submittedWork = (await this.prisma.workOutcome.findMany({
       where: { status: 'COMPLETED', arrivalTime: { not: null } },
       select: { bookingUuid: true, arrivalTime: true, issueReported: true, issueDetails: true, finalized: true, returnedAt: true },
@@ -247,7 +282,10 @@ export class WorkService {
     const page = Math.min(Math.max(1, query.page), totalPages);
     const shown = filtered.slice((page - 1) * size, page * size);
     const full = new Map((await this.bookings.byIds(shown.map((row) => row.id))).map((booking) => [booking.id, booking]));
-    const items = await this.formatMany(shown.map((row) => full.get(row.id)).filter((booking): booking is BookingRecord => Boolean(booking)));
+    const items = await this.formatMany(
+      shown.map((row) => full.get(row.id)).filter((booking): booking is BookingRecord => Boolean(booking)),
+      includeVmmsOdometerHandoff,
+    );
     return { items, total: filtered.length, page, pageSize: query.pageSize, counts };
   }
 
@@ -276,11 +314,11 @@ export class WorkService {
     };
   }
 
-  async get(id: string) {
+  async get(id: string, includeVmmsOdometerHandoff = false) {
     const booking = await this.bookings.resolve(id);
     this.ensureNotCancelled(booking);
     await this.ensurePostServiceReady(booking.id);
-    return this.format(booking);
+    return this.format(booking, includeVmmsOdometerHandoff);
   }
 
   async pending() {
@@ -303,6 +341,11 @@ export class WorkService {
       additionalMaterials: outcome.additionalMaterials, issueReported: outcome.issueReported,
       issueDetails: outcome.issueDetails, completionNotes: outcome.completionNotes,
     }, actor, { kind: 'retry' });
+  }
+
+  async retryVmmsOdometer(id: string) {
+    const booking = await this.bookings.resolve(id);
+    return this.flowDOutbox.retryFailed(booking.id);
   }
 
   async upsert(id: string, input: Record<string, unknown>, actor: string) {
@@ -376,6 +419,16 @@ export class WorkService {
     const datePart = (type: string) => dateParts.find((part) => part.type === type)?.value ?? '';
     const reportDate = `${datePart('year')}-${datePart('month')}-${datePart('day')}`;
     const fleet = await this.dispatch.snapshot(booking.id);
+    let tripContext: DispatchTripContext | null = null;
+    let tripContextError: string | null = null;
+    if (existing.flowDEligible) {
+      try {
+        tripContext = await this.dispatch.tripContext(booking.id);
+      } catch (error) {
+        if (!(error instanceof ServiceUnavailableException)) throw error;
+        tripContextError = 'DISPATCH_CONTEXT_UNAVAILABLE';
+      }
+    }
     const bookingCents = Math.round(Number(booking.amount) * 100);
     const downpaymentCents = Math.round(Number(booking.downpayment ?? 0) * 100);
     const bookingBalanceCents = Math.max(0, bookingCents - downpaymentCents);
@@ -390,6 +443,16 @@ export class WorkService {
         },
       });
       if (changed.count !== 1) return changed;
+      if (existing.flowDEligible) {
+        await this.flowDOutbox.createForFinalization(tx, {
+          bookingUuid: booking.id,
+          expectedVmmsVehicleId: existing.reportedVmmsVehicleId,
+          tripContext,
+          tripContextError,
+          odometerKm: existing.reportedOdometerKm === null ? null : Number(existing.reportedOdometerKm),
+          completedAt: existing.submittedAt,
+        });
+      }
       await tx.dailySalesTransaction.create({ data: {
         bookingUuid: booking.id, bookingId: booking.bookingId, bookingNo: booking.bookingNo,
         clientName: booking.client, reportDate, finalizedAt, finalizedBy: actor,
@@ -452,7 +515,9 @@ export class WorkService {
   private async teamView(booking: BookingRecord) {
     const base = await this.format(booking);
     return {
-      ...base, bookingUuid: booking.id,
+      ...base,
+      vmmsOdometerHandoff: null,
+      bookingUuid: booking.id,
       submittedAt: base.submittedAt?.toISOString() ?? null,
       postServiceLocked: base.finalized,
       // The status no longer says whether the service was done (an open record is Pending Review either way)
@@ -466,6 +531,7 @@ export class WorkService {
    * the record or changed it after the copy the phone was editing.
    */
   async submitFromTeam(bookingUuid: string, body: Record<string, unknown>, actor: string) {
+    const receivedAt = new Date();
     if (!UUID.test(bookingUuid)) throw new BadRequestException('Invalid booking ID');
     if (!(await this.dispatch.driverBookingUuids(actor)).includes(bookingUuid)) {
       throw new ForbiddenException("This job order isn't assigned to you as driver");
@@ -488,7 +554,8 @@ export class WorkService {
     )) {
       throw new BadRequestException('Invalid closing odometer reading');
     }
-    if (await this.dispatch.assignedVehicleId(bookingUuid) && odometerKm === null) {
+    const reportedVmmsVehicleId = await this.dispatch.assignedVehicleId(bookingUuid);
+    if (reportedVmmsVehicleId && odometerKm === null) {
       throw new BadRequestException('Enter the closing odometer reading in kilometres');
     }
     const submittedAt = body.submittedAt == null ? null : new Date(String(body.submittedAt));
@@ -506,6 +573,7 @@ export class WorkService {
       issueDetails: optionalText(body.issueDetails, 'issue details', 5000),
     }, actor, { kind: 'team', submission: {
       baseVersion: (body.baseVersion as string | null | undefined) ?? null, submittedAt,
+      reportedVmmsVehicleId, reportedOdometerReceivedAt: receivedAt,
       reportedPaymentMethod: paymentMethod, reportedAddOnPayment: addOnPayment,
       reportedOdometerKm: odometerKm,
     } });
@@ -547,7 +615,11 @@ export class WorkService {
       ...(source.kind !== 'retry' && { lastEditedBy: actor }),
       ...(team && { submittedBy: actor, submittedAt: team.submittedAt,
         reportedPaymentMethod: team.reportedPaymentMethod, reportedAddOnPayment: team.reportedAddOnPayment,
-        reportedOdometerKm: team.reportedOdometerKm, returnedAt: null, returnedBy: null, returnReason: null }),
+        reportedOdometerKm: team.reportedOdometerKm,
+        reportedVmmsVehicleId: team.reportedVmmsVehicleId,
+        reportedOdometerReceivedAt: team.reportedOdometerReceivedAt,
+        flowDEligible: team.reportedVmmsVehicleId !== null,
+        returnedAt: null, returnedBy: null, returnReason: null }),
     };
     const update = {
       ...fields,
@@ -563,7 +635,7 @@ export class WorkService {
         const now = await this.prisma.workOutcome.findUnique({ where: { bookingUuid: booking.id }, select: { finalized: true } });
         if (now?.finalized) throw alreadyFinalized();
         if (team) throw changedByOffice(await this.teamView(booking));
-        throw new ConflictException({ code: 'POST_SERVICE_CHANGED', message: 'This record changed while you were editing it. Reload it and try again.', current: await this.get(booking.id) });
+        throw new ConflictException({ code: 'POST_SERVICE_CHANGED', message: 'This record changed while you were editing it. Reload it and try again.', current: await this.get(booking.id, source.kind === 'retry') });
       }
     } else {
       await this.prisma.workOutcome.upsert({ where: { bookingUuid: booking.id }, create: {
@@ -605,6 +677,6 @@ export class WorkService {
         await queueNotifications(tx, postServiceReadyNotices({ ...done, bookingUuid: booking.id }));
       });
     }
-    return team ? this.teamView(await this.bookings.get(booking.id)) : this.get(booking.id);
+    return team ? this.teamView(await this.bookings.get(booking.id)) : this.get(booking.id, source.kind === 'retry');
   }
 }

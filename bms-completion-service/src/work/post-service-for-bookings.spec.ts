@@ -9,6 +9,7 @@ describe('post-service rows for some bookings', () => {
     const work = [1, 2, 3, 4].map((n) => ({ bookingUuid: uuid(n), arrivalTime: n === 3 ? ' ' : '8:00 AM', issueReported: false, issueDetails: null, finalized: false, updatedAt: new Date(0) }));
     const prisma = {
       workOutcome: { findMany: jest.fn(async () => work) },
+      flowDOdometerOutbox: { findMany: jest.fn(async () => []) },
       collection: { findMany: jest.fn(async () => []) },
       refund: { findMany: jest.fn(async () => []) },
     };
@@ -20,7 +21,7 @@ describe('post-service rows for some bookings', () => {
       list: jest.fn(async () => { throw new Error('must not read every booking'); }),
     };
     const dispatch = { postServiceReadyBookingUuids: jest.fn(async (ids: string[]) => ids.filter((id) => id !== uuid(2))) };
-    const service = new WorkService(prisma as never, bookings as never, dispatch as never);
+    const service = new WorkService(prisma as never, bookings as never, dispatch as never, {} as never);
     const rows = await service.forBookings([uuid(1), uuid(2), uuid(3), uuid(4)]);
     // 2 isn't ready, 3 has no arrival time, 4 is cancelled
     expect(rows.map((row) => row.bookingId)).toEqual(['WL-1']);

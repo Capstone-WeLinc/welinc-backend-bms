@@ -24,7 +24,7 @@ describe('post-service dashboard', () => {
     ]);
     const bookings = bookingClient({ 1: 'Assigned', 2: 'Assigned', 3: 'Assigned', 4: 'Completed', 5: 'Cancelled', 6: 'Assigned', 7: 'Assigned' });
     const dispatch = { postServiceReadyBookingUuids: jest.fn(async (ids: string[]) => ids.filter((id) => id !== uuid(6))) };
-    const work = new WorkService({ workOutcome: { findMany } } as never, bookings as never, dispatch as never);
+    const work = new WorkService({ workOutcome: { findMany } } as never, bookings as never, dispatch as never, {} as never);
     await expect(work.dashboard()).resolves.toEqual({ issues: 1, toVerify: 2 });
     expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: 'COMPLETED', arrivalTime: { not: null }, finalized: false } }));
     // Only the open work is checked, never the whole history
@@ -34,7 +34,7 @@ describe('post-service dashboard', () => {
 
   it('answers zero without asking anyone when nothing is open', async () => {
     const dispatch = { postServiceReadyBookingUuids: jest.fn() };
-    const work = new WorkService({ workOutcome: { findMany: async () => [] } } as never, bookingClient({}) as never, dispatch as never);
+    const work = new WorkService({ workOutcome: { findMany: async () => [] } } as never, bookingClient({}) as never, dispatch as never, {} as never);
     await expect(work.dashboard()).resolves.toEqual({ issues: 0, toVerify: 0 });
     expect(dispatch.postServiceReadyBookingUuids).not.toHaveBeenCalled();
   });
