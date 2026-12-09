@@ -1,15 +1,20 @@
 import { BadRequestException, Body, Controller, Get, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { BmsRoles, CompletionAuthGuard } from '../completion-auth.guard';
+import type { BmsRole } from '../completion-auth.guard';
 import { WorkService, type PostServicePageQuery } from './work.service';
 
-type ActorRequest = Request & { bmsIdentity?: { sub?: string } };
+type ActorRequest = Request & { bmsIdentity?: { sub?: string; role?: BmsRole } };
 
 @Controller('post-service')
 @UseGuards(CompletionAuthGuard)
 @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
 export class WorkController {
   constructor(private readonly work: WorkService) {}
+
+  private canViewVmmsOdometerHandoff(request: ActorRequest) {
+    return request.bmsIdentity?.role === 'ADMIN';
+  }
 
   // The driver's own forms from the mobile app (spec bms/0022). Declared before `:id`.
   @Get('mine') @BmsRoles('DRIVER') mine(@Req() request: ActorRequest) { return this.work.teamStatus(request.bmsIdentity!.sub!); }
@@ -18,20 +23,30 @@ export class WorkController {
     return this.work.submitFromTeam(bookingUuid, body ?? {}, request.bmsIdentity!.sub!);
   }
 
-  @Get() @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS') list() { return this.work.list(); }
+  @Get() @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS')
+  list(@Req() request: ActorRequest) { return this.work.list(this.canViewVmmsOdometerHandoff(request)); }
   @Get('pending') @BmsRoles('ADMIN') pending() { return this.work.pending(); }
   // Spec bms/0033: the dashboards' counts; declared before `:id`
   @Get('dashboard') dashboard() { return this.work.dashboard(); }
   /** Spec bms/0042: the post-service rows of up to 1000 bookings (the Job Order page's shown rows). */
   @Post('for-bookings') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS')
-  forBookings(@Body() body: { bookingUuids?: unknown }) { return this.work.forBookings(body?.bookingUuids); }
+  forBookings(@Body() body: { bookingUuids?: unknown }, @Req() request: ActorRequest) {
+    return this.work.forBookings(body?.bookingUuids, this.canViewVmmsOdometerHandoff(request));
+  }
   /** Spec bms/0038: one page of the Admin (rules=admin) or CS (rules=cs) Post-Service list. Before `:id`. */
   @Get('page') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS')
-  page(@Query() query: Record<string, string | undefined>) { return this.work.page(postServicePageQuery(query)); }
-  @Get(':id') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS') get(@Param('id') id: string) { return this.work.get(id); }
+  page(@Query() query: Record<string, string | undefined>, @Req() request: ActorRequest) {
+    return this.work.page(postServicePageQuery(query), this.canViewVmmsOdometerHandoff(request));
+  }
+  @Get(':id') @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS')
+  get(@Param('id') id: string, @Req() request: ActorRequest) {
+    return this.work.get(id, this.canViewVmmsOdometerHandoff(request));
+  }
   @Post(':id/retry') @BmsRoles('ADMIN') retry(@Param('id') id: string, @Req() request: ActorRequest) {
     return this.work.retry(id, request.bmsIdentity!.sub!);
   }
+  @Post(':id/vmms-odometer/retry') @BmsRoles('ADMIN')
+  retryVmmsOdometer(@Param('id') id: string) { return this.work.retryVmmsOdometer(id); }
   // Spec bms/0039: only Customer Service edits and finalizes on the web; Admin and Operations view.
   @Put(':id') @BmsRoles('CUSTOMER_SUPPORT')
   upsert(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: ActorRequest) {

@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Headers, Param, Post, Body, Query, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Controller, Get, Headers, Param, Post, Body, Query, UnauthorizedException } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
 import { PrismaService } from '../prisma.service';
 import { DispatchService } from './dispatch.service';
@@ -95,6 +95,27 @@ export class InternalDispatchController {
   async assignment(@Param('bookingUuid') bookingUuid: string, @Headers('x-bms-service-key') key: string) {
     this.authenticate(key);
     return { item: await this.prisma.dispatchAssignment.findUnique({ where: { bookingUuid } }) };
+  }
+  @Get('trip-context/:bookingUuid')
+  async tripContext(@Param('bookingUuid') bookingUuid: string, @Headers('x-bms-service-key') key: string) {
+    this.authenticate(key);
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(bookingUuid)) {
+      throw new BadRequestException('bookingUuid must be a UUID');
+    }
+    const started = await this.prisma.preTripStart.findUnique({ where: { bookingUuid } });
+    if (!started) return { item: null };
+    const inspection = await this.prisma.preTripInspection.findUnique({ where: { id: started.inspectionId } });
+    if (!inspection || inspection.bookingUuid !== bookingUuid || inspection.vehicleId !== started.vehicleId) {
+      throw new ConflictException('Started trip context does not match its pre-trip inspection');
+    }
+    return {
+      item: {
+        bookingUuid,
+        tripId: inspection.tripId,
+        vmmsVehicleId: started.vehicleId,
+        startedAt: started.startedAt,
+      },
+    };
   }
   /**
    * The bookings a login works on as driver and as helper (spec bms/0022). Completion uses the

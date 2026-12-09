@@ -21,6 +21,7 @@ function setup(rows: Row[]) {
   }));
   const prisma = {
     workOutcome: { findMany: jest.fn(async (args: { where: { bookingUuid?: { in: string[] } } }) => (args.where.bookingUuid ? work.filter((w) => args.where.bookingUuid!.in.includes(w.bookingUuid)) : work)) },
+    flowDOdometerOutbox: { findMany: jest.fn(async () => []) },
     collection: { findMany: jest.fn(async () => []) },
     refund: { findMany: jest.fn(async () => []) },
   };
@@ -30,7 +31,7 @@ function setup(rows: Row[]) {
     list: jest.fn(async () => { throw new Error('the page must not read every booking'); }),
   };
   const dispatch = { postServiceReadyBookingUuids: jest.fn(async (ids: string[]) => ids.filter((id) => rows.find((r) => uuid(r.n) === id)?.ready !== false)) };
-  return { service: new WorkService(prisma as never, bookings as never, dispatch as never), bookings, dispatch };
+  return { service: new WorkService(prisma as never, bookings as never, dispatch as never, {} as never), bookings, dispatch };
 }
 
 const query = (over: Partial<Parameters<WorkService['page']>[0]> = {}) => ({ rules: 'admin' as const, tab: 'All' as const, search: '', page: 1, pageSize: 8 as number | 'all', ...over });

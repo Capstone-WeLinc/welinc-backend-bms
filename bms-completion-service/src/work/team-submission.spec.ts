@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { WorkService } from './work.service';
 import { reportedDraftMethod } from '../collections/collections.service';
@@ -54,6 +54,7 @@ function setup(options: { vehicleId?: string | null } = {}) {
   };
   const prisma: any = {
     workOutcome,
+    flowDOdometerOutbox: { findMany: jest.fn(async () => []) },
     collection: { findMany: async () => [], create: async ({ data }: any) => ({ id: randomUUID(), ...data }) },
     refund: { findMany: async () => [] },
     dailySalesTransaction: { create: async () => ({ id: randomUUID() }) },
@@ -76,9 +77,16 @@ function setup(options: { vehicleId?: string | null } = {}) {
     postServiceReadyBookingUuids: async () => [BOOKING, NOT_MINE],
     driverBookingUuids: async (userId: string) => (userId === DRIVER ? [BOOKING] : []),
     assignedVehicleId: async () => options.vehicleId === undefined ? 'vmms-vehicle-1' : options.vehicleId,
+    tripContext: async () => ({ tripId: randomUUID(), vmmsVehicleId: options.vehicleId === null ? 'vmms-vehicle-1' : options.vehicleId ?? 'vmms-vehicle-1' }),
     snapshot: async () => ({ garage: '', deliveryType: 'Inhouse', plateNumber: '', assignedTeam: '' }),
   };
-  return new WorkService(prisma, bookings, dispatch);
+  const flowDOutbox = {
+    createForFinalization: jest.fn(async () => null),
+    retryFailed: jest.fn(),
+    isDeliveryEnabled: jest.fn(() => true),
+  };
+  const service = new WorkService(prisma, bookings, dispatch, flowDOutbox as never);
+  return service;
 }
 
 const form = (extra: Row = {}) => ({
@@ -106,7 +114,9 @@ describe('WorkService.submitFromTeam', () => {
       completionNotes: 'Client happy', issueDetails: null, submittedBy: DRIVER, lastEditedBy: DRIVER,
       finalized: false, finalizedBy: null, finalizedAt: null, reportedPaymentMethod: 'BDO', reportedAddOnPayment: 'Cash',
       reportedOdometerKm: 12345.6,
+      reportedVmmsVehicleId: 'vmms-vehicle-1',
     });
+    expect(saved.reportedOdometerReceivedAt).toBeInstanceOf(Date);
     expect(saved.submittedAt.toISOString()).toBe('2026-12-01T06:30:00.000Z');
     expect(commands).toHaveLength(1);
     expect(answer).toMatchObject({
@@ -127,6 +137,37 @@ describe('WorkService.submitFromTeam', () => {
     await expect(service.submitFromTeam(BOOKING, form({ odometerKm: -1 }), DRIVER)).rejects.toBeInstanceOf(BadRequestException);
     await expect(service.submitFromTeam(BOOKING, form({ odometerKm: 123.456 }), DRIVER)).rejects.toBeInstanceOf(BadRequestException);
     await expect(service.submitFromTeam(BOOKING, form({ odometerKm: 10000000000 }), DRIVER)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('keeps decimal BMS readings and finalizes while handing Flow D the raw reading and trip context', async () => {
+    const service = setup();
+    const submitted = await service.submitFromTeam(BOOKING, form({ odometerKm: 12345.6 }), DRIVER);
+    await service.finalize(BOOKING, { version: submitted.version }, CS);
+    expect(outcomes[0]).toMatchObject({ finalized: true, reportedOdometerKm: 12345.6, flowDEligible: true });
+    expect((service as any).flowDOutbox.createForFinalization).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        bookingUuid: BOOKING,
+        expectedVmmsVehicleId: 'vmms-vehicle-1',
+        odometerKm: 12345.6,
+        completedAt: new Date('2026-12-01T06:30:00.000Z'),
+        tripContext: expect.objectContaining({ vmmsVehicleId: 'vmms-vehicle-1' }),
+      }),
+    );
+  });
+
+  it('finalizes BMS post-service when Dispatch trip context is unavailable and records the block reason', async () => {
+    const service = setup();
+    (service as any).dispatch.tripContext = async () => { throw new ServiceUnavailableException(); };
+    const submitted = await service.submitFromTeam(BOOKING, form({ odometerKm: 12345 }), DRIVER);
+
+    await service.finalize(BOOKING, { version: submitted.version }, CS);
+
+    expect(outcomes[0].finalized).toBe(true);
+    expect((service as any).flowDOutbox.createForFinalization).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ tripContext: null, tripContextError: 'DISPATCH_CONTEXT_UNAVAILABLE' }),
+    );
   });
 
   it('preserves the existing submission flow when no VMMS vehicle is assigned', async () => {
@@ -225,6 +266,44 @@ describe('WorkService.submitFromTeam', () => {
       return copy;
     };
     expect(await conflictCode(service.submitFromTeam(BOOKING, form({ baseVersion: first.version }), DRIVER))).toBe('POST_SERVICE_CHANGED');
+  });
+});
+
+describe('WorkService Flow D visibility', () => {
+  it('exposes operational handoff state to an explicit Admin read without returning internal identifiers', async () => {
+    const service = setup();
+    const handoff = {
+      bookingUuid: BOOKING,
+      eventId: randomUUID(),
+      tripId: randomUUID(),
+      vmmsVehicleId: randomUUID(),
+      status: 'FAILED',
+      blockReason: null,
+      attempts: 2,
+      lastStatusCode: 503,
+      lastError: 'HTTP_503',
+      createdAt: new Date('2026-12-01T07:00:00.000Z'),
+      deliveredAt: null,
+    };
+    (service as any).prisma.flowDOdometerOutbox.findMany.mockResolvedValue([handoff]);
+
+    const result = await service.get(BOOKING, true);
+    expect(result.vmmsOdometerHandoff).toMatchObject({
+      status: 'FAILED',
+      attempts: 2,
+      retryAvailable: true,
+    });
+    expect(result.vmmsOdometerHandoff).not.toHaveProperty('eventId');
+    expect(result.vmmsOdometerHandoff).not.toHaveProperty('tripId');
+    expect(result.vmmsOdometerHandoff).not.toHaveProperty('vmmsVehicleId');
+    expect(result).not.toHaveProperty('reportedVmmsVehicleId');
+  });
+
+  it('omits handoff details from default post-service reads', async () => {
+    const service = setup();
+    const result = await service.get(BOOKING);
+    expect(result).not.toHaveProperty('vmmsOdometerHandoff');
+    expect((service as any).prisma.flowDOdometerOutbox.findMany).not.toHaveBeenCalled();
   });
 });
 

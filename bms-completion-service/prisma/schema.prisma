@@ -37,6 +37,9 @@ model WorkOutcome {
   reportedPaymentMethod String? @map("reported_payment_method") @db.VarChar(20)
   reportedAddOnPayment  String? @map("reported_add_on_payment") @db.VarChar(20)
   reportedOdometerKm    Decimal? @map("reported_odometer_km") @db.Decimal(12, 2)
+  reportedVmmsVehicleId String?  @map("reported_vmms_vehicle_id") @db.Uuid
+  reportedOdometerReceivedAt DateTime? @map("reported_odometer_received_at") @db.Timestamptz(6)
+  flowDEligible         Boolean  @default(false) @map("flow_d_eligible")
   returnedAt            DateTime? @map("returned_at") @db.Timestamptz(6)
   returnedBy            String? @map("returned_by") @db.Uuid
   returnReason          String? @map("return_reason") @db.VarChar(500)
@@ -52,6 +55,27 @@ model WorkOutcome {
   @@index([updatedAt])
   @@index([finalized])
   @@map("work_outcomes")
+}
+
+model FlowDOdometerOutbox {
+  eventId        String    @id @map("event_id") @db.Uuid
+  bookingUuid    String    @unique @map("booking_uuid") @db.Uuid
+  tripId         String?   @unique @map("trip_id") @db.Uuid
+  vmmsVehicleId  String?   @map("vmms_vehicle_id") @db.Uuid
+  payload        Json
+  status         String    @default("BLOCKED") @db.VarChar(12)
+  blockReason    String?   @map("block_reason") @db.VarChar(80)
+  attempts       Int       @default(0)
+  firstTriedAt   DateTime? @map("first_tried_at") @db.Timestamptz(6)
+  nextAttemptAt  DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lockedUntil    DateTime? @map("locked_until") @db.Timestamptz(6)
+  lastStatusCode Int?      @map("last_status_code")
+  lastError      String?   @map("last_error") @db.VarChar(500)
+  deliveredAt    DateTime? @map("delivered_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([status, nextAttemptAt])
+  @@map("bms_trip_odometer_vmms_outbox")
 }
 
 model Collection {
