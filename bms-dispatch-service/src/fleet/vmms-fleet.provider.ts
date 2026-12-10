@@ -31,6 +31,7 @@ import type {
 
 const VEHICLES_PATH = "/vmms/fleet/vehicles";
 const GARAGES_PATH = "/vmms/fleet/garages";
+const SCHEDULES_PATH = "/vmms/integrations/bms/maintenance-schedules";
 const STALE_RETRY_MS = 10_000;
 
 export type FleetVehicle = {
@@ -64,6 +65,7 @@ const vehicleUnavailable = (message: string) =>
 @Injectable()
 export class VmmsFleetProvider implements FleetProvider {
   private readonly tokens: ServiceTokenClient;
+  private readonly scheduleTokens: ServiceTokenClient;
   private readonly root: string;
   private readonly cache = new Map<string, { until: number; value: unknown }>();
   // The last answer VMMS gave for each cached list, kept for when VMMS can't be reached (spec
@@ -86,6 +88,12 @@ export class VmmsFleetProvider implements FleetProvider {
       audience: "VMMS",
       scope: "fleet.read",
     });
+    this.scheduleTokens = new ServiceTokenClient({
+      tokenUrl: `${verify.internalUrl}/auth/token`,
+      signer,
+      audience: "VMMS",
+      scope: "maintenance.schedule.read",
+    });
   }
   async close() {}
   // VMMS said a truck or garage changed (spec bms/0025). This replica reads fresh at once; others
@@ -93,11 +101,11 @@ export class VmmsFleetProvider implements FleetProvider {
   forgetCached() {
     this.cache.clear();
   }
-  private async ask<T>(path: string, cached = false): Promise<T> {
+  private async ask<T>(path: string, cached = false, tokens = this.tokens): Promise<T> {
     const old = this.cache.get(path);
     if (cached && old && old.until > Date.now()) return old.value as T;
     try {
-      const result = await this.tokens.withToken(async (token) => {
+      const result = await tokens.withToken(async (token) => {
         const res = await fetch(this.root + path, {
           headers: { authorization: `Bearer ${token}` },
           signal: AbortSignal.timeout(3000),
@@ -177,10 +185,20 @@ export class VmmsFleetProvider implements FleetProvider {
       };
     });
   }
+  /** Spec bms/0072: every page of VMMS's maintenance schedules. A failed page fails the whole read. */
   async maintenanceSchedules(): Promise<unknown[]> {
-    const answer = await this.ask<{ schedules: unknown[] }>("/vmms/fleet/maintenance-schedules");
-    if (!Array.isArray(answer.schedules)) throw unavailable();
-    return answer.schedules;
+    const items: unknown[] = [];
+    let cursor: string | null = null;
+    do {
+      const query: string = cursor ? `?limit=100&cursor=${encodeURIComponent(cursor)}` : "?limit=100";
+      const page: { items?: unknown; nextCursor?: unknown } = await this.ask(SCHEDULES_PATH + query, false, this.scheduleTokens);
+      if (!Array.isArray(page?.items)) throw unavailable();
+      items.push(...page.items);
+      const next = typeof page.nextCursor === "string" ? page.nextCursor : null;
+      if (next && next === cursor) throw unavailable();
+      cursor = next;
+    } while (cursor);
+    return items;
   }
   async freshFleetSnapshot(): Promise<FleetVehicleSnapshot[]> {
     const answer = await this.ask<{ vehicles: FleetVehicle[] }>(VEHICLES_PATH);

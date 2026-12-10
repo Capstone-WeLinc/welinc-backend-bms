@@ -11,10 +11,11 @@ import { VmmsFlowAService } from './vmms-flow-a.service';
 import { bodyHash } from './vmms-events.service';
 
 const POLL_MS = 60_000;
+const STALE_MS = 5 * 60_000;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** One schedule as VMMS's feed sends it (proposed contract, spec bms/0072). */
+/** One schedule from VMMS's feed, reduced to what BMS blocks on (spec bms/0072). */
 export type FeedSchedule = {
   maintenanceScheduleId: string;
   version: number;
@@ -37,14 +38,37 @@ export function isFeedSchedule(item: unknown): item is FeedSchedule {
 }
 
 /**
+ * VMMS's item (their spec vmms/0045). Only `serviceDate` is blocked. Returns null when it can't be used:
+ * malformed, or a live schedule whose truck or date VMMS doesn't know.
+ */
+export function fromVmms(item: unknown): FeedSchedule | null {
+  const raw = (item ?? {}) as Record<string, unknown>;
+  const closed = Boolean(raw.deletedAt) || raw.status === 'CANCELLED' || raw.status === 'COMPLETED';
+  const day = raw.serviceDate ?? (closed ? '1970-01-01' : null);
+  const schedule = {
+    maintenanceScheduleId: raw.scheduleId,
+    version: raw.version,
+    // A closed schedule is matched by its id, so a missing truck record doesn't keep it blocked
+    vmmsVehicleId: raw.vehicleId ?? (closed ? '00000000-0000-0000-0000-000000000000' : null),
+    vehiclePlate: raw.vehiclePlate,
+    workOrderNumber: raw.workOrderNumber,
+    startDate: day,
+    endDate: day,
+    status: closed ? 'CANCELLED' : 'SCHEDULED',
+  };
+  return isFeedSchedule(schedule) ? schedule : null;
+}
+
+/**
  * Spec bms/0072: VMMS saves its schedules without asking BMS. BMS reads them, blocks the dates at once
- * (PENDING) and Operations approves or rejects. Nothing here writes to VMMS.
+ * (PENDING) until Admin or Operations approve. Nothing here writes to VMMS.
  */
 @Injectable()
 export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ScheduleFeedService.name);
   private timer?: NodeJS.Timeout;
   private running = false;
+  private lastReadAt?: Date;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -55,7 +79,7 @@ export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     // Off until VMMS offers the feed
-    if (String(this.config.get('BMS_VMMS_SCHEDULE_FEED_ENABLED')) !== 'true') return;
+    if (!this.enabled()) return;
     const run = () => void this.poll().catch((error) =>
       this.logger.warn(`VMMS schedule feed read failed: ${error instanceof Error ? error.message : 'unknown error'}`));
     this.timer = setInterval(run, POLL_MS);
@@ -67,19 +91,25 @@ export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
     if (this.timer) clearInterval(this.timer);
   }
 
+  private enabled() {
+    return String(this.config.get('BMS_VMMS_SCHEDULE_FEED_ENABLED')) === 'true';
+  }
+
   /** Reads the whole feed. A failed read changes nothing, so existing blocks stay. */
   async poll() {
     if (this.running) return;
     this.running = true;
     try {
       let released = false;
-      for (const item of await this.fleet.maintenanceSchedules()) {
-        if (!isFeedSchedule(item)) {
-          this.logger.warn('Skipped a malformed schedule in the VMMS feed');
+      for (const raw of await this.fleet.maintenanceSchedules()) {
+        const item = fromVmms(raw);
+        if (!item) {
+          this.logger.warn('Skipped an unusable schedule in the VMMS feed');
           continue;
         }
         released = (await this.apply(item)) || released;
       }
+      this.lastReadAt = new Date();
       if (released) await this.flowA.syncAffectedBookingStatuses();
     } finally {
       this.running = false;
@@ -145,12 +175,16 @@ export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
     const items = await this.prisma.vmmsMaintenanceHold.findMany({
       where: { state: 'PENDING', endDate: { gte: manilaDate() } },
       orderBy: { startDate: 'asc' },
-      select: { id: true, plateNumber: true, startDate: true, endDate: true, workOrderNumber: true },
+      select: { id: true, plateNumber: true, startDate: true, endDate: true, workOrderNumber: true, reviewReason: true },
     });
-    return { items };
+    const stale = this.enabled() && (!this.lastReadAt || Date.now() - this.lastReadAt.getTime() > STALE_MS);
+    return { items, feed: { stale, lastReadAt: this.lastReadAt?.toISOString() ?? null } };
   }
 
-  /** Approving makes the block permanent and flags booked trips; rejecting frees the truck in BMS only. */
+  /**
+   * Approving makes the block permanent and flags booked trips. Rejecting only records the reason:
+   * maintenance has priority, so the truck stays blocked until VMMS changes the schedule.
+   */
   async decide(id: string, decision: 'CONFIRMED' | 'REJECTED', actor: string, reason?: string) {
     await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const found = await tx.vmmsMaintenanceHold.findUnique({ where: { id } });
@@ -158,18 +192,23 @@ export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
       await lockTruck(tx, found.vehicleId);
       const row = await tx.vmmsMaintenanceHold.findUnique({ where: { id } });
       if (row?.state !== 'PENDING') throw new ConflictException('This schedule was already reviewed or has changed');
-      // The earlier approved dates no longer hold either way: VMMS moved the schedule
+      const review = { reviewedBy: actor, reviewedAt: new Date(), reviewReason: reason ?? null };
+      if (decision === 'REJECTED') {
+        await tx.vmmsMaintenanceHold.update({ where: { id }, data: review });
+        return;
+      }
+      // The earlier approved dates no longer hold: VMMS moved the schedule
       await tx.vmmsMaintenanceHold.updateMany({
         where: { maintenanceScheduleId: row.maintenanceScheduleId, state: 'CONFIRMED' },
         data: { state: 'REPLACED' },
       });
       await tx.vmmsMaintenanceHold.update({
         where: { id },
-        data: { state: decision, reviewedBy: actor, reviewedAt: new Date(), reviewReason: reason ?? null },
+        data: { state: decision, ...review },
       });
       await this.flowA.applyMaintenance(tx);
     });
-    await this.flowA.syncAffectedBookingStatuses();
-    return { id, state: decision };
+    if (decision === 'CONFIRMED') await this.flowA.syncAffectedBookingStatuses();
+    return { id, state: decision === 'CONFIRMED' ? decision : 'PENDING' };
   }
 }

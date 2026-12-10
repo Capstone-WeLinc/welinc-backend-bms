@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { assertNoMaintenance } from './maintenance-block';
-import { isFeedSchedule, ScheduleFeedService, type FeedSchedule } from './schedule-feed.service';
+import { fromVmms, isFeedSchedule, ScheduleFeedService, type FeedSchedule } from './schedule-feed.service';
 
 // Spec bms/0072: the VMMS schedule feed and its review.
 type Row = Record<string, any>;
@@ -62,13 +62,23 @@ describe('VMMS schedule feed', () => {
     await expect(service.decide(rows[0].id, 'REJECTED', 'ops')).rejects.toMatchObject({ status: 409 });
   });
 
-  it('rejection frees the truck, and the same version does not come back', async () => {
-    const { service, rows, db } = setup();
+  it('rejection records the reason and keeps the truck blocked', async () => {
+    const { service, rows, db, flowA } = setup();
     await service.apply(item());
     await service.decide(rows[0].id, 'REJECTED', 'ops', 'Needed for a trip');
-    await service.apply(item());
-    expect(await blocked(db, '2099-01-10')).toBeNull();
-    expect(rows).toHaveLength(1);
+    expect(await blocked(db, '2099-01-10')).toBe('VEHICLE_MAINTENANCE_PENDING');
+    expect(rows[0]).toMatchObject({ state: 'PENDING', reviewReason: 'Needed for a trip' });
+    expect(flowA.applyMaintenance).not.toHaveBeenCalled();
+    await service.decide(rows[0].id, 'CONFIRMED', 'ops');
+    expect(await blocked(db, '2099-01-10')).toBe('VEHICLE_MAINTENANCE_BLOCKED');
+  });
+
+  it('reads a VMMS item as a one-day block, and a closed or deleted one as cancelled', () => {
+    const raw = { scheduleId: 'S1', version: 1, vehicleId: truck, vehiclePlate: 'NBC 1234', workOrderNumber: 'WO-1', serviceDate: '2099-01-10', status: 'UPCOMING', deletedAt: null };
+    expect(fromVmms(raw)).toEqual(item({ endDate: '2099-01-10' }));
+    expect(fromVmms({ ...raw, status: 'COMPLETED' })?.status).toBe('CANCELLED');
+    expect(fromVmms({ ...raw, vehicleId: null, serviceDate: null, deletedAt: '2099-01-01T00:00:00Z' })?.status).toBe('CANCELLED');
+    expect(fromVmms({ ...raw, vehicleId: null })).toBeNull();
   });
 
   it('a move keeps the approved dates until the new ones are reviewed', async () => {
@@ -96,7 +106,7 @@ describe('VMMS schedule feed', () => {
     fleet.maintenanceSchedules.mockRejectedValueOnce(new Error('down'));
     await expect(service.poll()).rejects.toThrow('down');
     expect(await blocked(db, '2099-01-10')).toBe('VEHICLE_MAINTENANCE_PENDING');
-    fleet.maintenanceSchedules.mockResolvedValueOnce([{ maintenanceScheduleId: 'S2' }]);
+    fleet.maintenanceSchedules.mockResolvedValueOnce([{ scheduleId: 'S2' }]);
     await service.poll();
     expect(rows).toHaveLength(1);
     expect(isFeedSchedule(item({ endDate: '2099-01-09' }))).toBe(false);
