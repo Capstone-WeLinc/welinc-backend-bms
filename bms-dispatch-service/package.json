@@ -12,6 +12,7 @@
     "postinstall": "prisma generate",
     "test:auth": "jest --runInBand --testPathPatterns=\"auth|session\"",
     "seed": "node scripts/seed-crew.mjs && node scripts/seed-demo.mjs",
+    "seed:reset": "node scripts/reset-demo.mjs && npm run seed",
     "seed:demo": "node scripts/seed-demo.mjs"
   },
   "dependencies": {

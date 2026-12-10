@@ -7,6 +7,7 @@ import {
   internal, ownedRecords, insertOwned, removeStale, transaction, seedError, reportSeedFailure,
 } from './demo-common.mjs';
 import { readFile } from 'node:fs/promises';
+import { seedCompletionFeatures } from './seed-features.mjs';
 import pg from 'pg';
 
 const NOTES = ['All items delivered; customer signed the job order.', 'Delivered complete, no damage reported.', 'Customer checked the items on arrival; no issues.', 'Delivered; customer asked for the cabinets on the 2nd floor.', 'Job done ahead of schedule.'];
@@ -66,7 +67,7 @@ async function main() {
     const driverOf = assignedBookings.length ? await driverAccounts(assignedBookings) : new Map();
     const result = await transaction(db, async () => {
       await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [DATASET]);
-      const stale = await removeStale(db, (bookingUuid) => known.has(bookingUuid), ['refund_requests', 'refunds', 'approval_audit_events', 'collections', 'daily_submissions', 'work_outcomes']);
+      const stale = await removeStale(db, (bookingUuid) => known.has(bookingUuid), ['daily_sales_transactions', 'refund_requests', 'refunds', 'approval_audit_events', 'collections', 'daily_submissions', 'work_outcomes']);
       // What was just removed can be written again: a day's submission (spec bms/0045).
       owned.clear();
       for (const key of await ownedRecords(db)) owned.add(key);
@@ -98,7 +99,7 @@ async function main() {
           submitted_at: finishedAt, reported_payment_method: reported, reported_add_on_payment: addOns.length ? reported : 'Not applicable.',
           reported_odometer_km: 50000 + Math.floor((365 - Math.min(365, Math.max(0, daysBetween(booking.date, today)))) * 110) + Math.floor(r() * 15),
           finalized: true, finalized_by: people.cs, finalized_at: finishedAt,
-          submitted_by: submittedBy, last_edited_by: people.cs,
+          submitted_by: submittedBy, last_edited_by: people.cs, reported_vmms_vehicle_id: assignment.vehicleId,
           confirm_command_id: seedId('work-command', booking.id), booking_version: 2, created_at: finishedAt, updated_at: finishedAt,
         }, booking.id);
         if (!added) continue;
@@ -148,6 +149,7 @@ async function main() {
       for (const { date, first } of verified) {
         await insertOwned(db, owned, 'daily_submissions', { date, submitted_at: manilaTime(date, 21), submitted_by: people.cs }, first);
       }
+      await seedCompletionFeatures(db, owned, { bookings, assignments, people, today });
       return { inserted, ...stale };
     });
     console.log(`Completion demo: ${result.inserted} completed jobs with their payments; ${result.removed} old demo jobs removed, ${result.kept} edited ones kept.`);

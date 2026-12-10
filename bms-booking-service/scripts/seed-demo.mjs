@@ -1,6 +1,7 @@
 // Booking's part of the demo (spec bms/0030): plan a year of bookings on the VMMS fleet, again each
 // day it runs so the window moves with today (spec bms/0045), then insert what is missing. Runs as the second step of `npm run seed`; safe to run again.
 import { assertSeedAllowed } from './seed-guard.mjs';
+import { seedBookingFeatures } from './seed-features.mjs';
 import {
   DATASET, PLAN_FORMAT, planDemo, rollPlan, fleetFingerprint, manilaToday, manilaTime, datePlus, seedId, serviceAuth, seedError,
   internal, ownedRecords, insertOwned, removeStale, transaction, reportSeedFailure,
@@ -13,7 +14,7 @@ async function actors() {
   const { people } = JSON.parse(await readFile(new URL('../prisma/seeds/people.json', import.meta.url), 'utf8'));
   const ops = people.find((p) => p.state === 'active' && p.roles.some((r) => r.system === 'BMS' && r.role === 'OPERATIONS'))?.id;
   if (!ops) throw seedError('SUITE_ACTORS_REQUIRED');
-  return { ops };
+  return { ops, people };
 }
 
 /**
@@ -70,7 +71,7 @@ async function currentPlan(db) {
 
 async function main() {
   assertSeedAllowed();
-  const { ops } = await actors();
+  const { ops, people } = await actors();
   const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
   await db.connect();
   try {
@@ -79,7 +80,7 @@ async function main() {
       const { plan, locked } = await currentPlan(db);
       const ids = new Set(plan.bookings.map((b) => b.id));
       // Only a new plan removes bookings, and never one someone worked on.
-      const stale = await removeStale(db, (bookingUuid) => !locked || ids.has(bookingUuid) || locked.has(bookingUuid), ['approval_audit_events', 'internal_booking_commands', 'bookings']);
+      const stale = await removeStale(db, (bookingUuid) => !locked || ids.has(bookingUuid) || locked.has(bookingUuid), ['approval_audit_events', 'internal_booking_commands', 'notifications', 'bookings']);
       await db.query('DELETE FROM bms_demo_seed_runs WHERE dataset_key <> $1', [DATASET]);
       const owned = await ownedRecords(db);
       let inserted = 0;
@@ -124,6 +125,7 @@ async function main() {
         if (item.paid) await command('SetPaymentHold', 'payment-command', 3, { paymentHold: true }, 'Completed', at(17));
         if (item.refunded) await command('SetPaymentHold', 'refund-command', 4, { paymentHold: true }, 'Completed', at(18));
       }
+      await seedBookingFeatures(db, owned, plan, people);
       await db.query("UPDATE bms_demo_seed_runs SET phase='booking', updated_at=now() WHERE dataset_key=$1", [DATASET]);
       return { planned: plan.bookings.length, inserted, removedOld: stale.removed, keptEdited: stale.kept + [...(locked ?? [])].filter((id) => !ids.has(id)).length };
     });

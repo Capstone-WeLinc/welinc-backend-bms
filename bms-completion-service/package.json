@@ -10,6 +10,7 @@
     "postinstall": "prisma generate",
     "test:auth": "jest --runInBand --testPathPatterns=\"auth|session\"",
     "seed": "node prisma/seed.mjs && node scripts/seed-demo.mjs",
+    "seed:reset": "node scripts/reset-demo.mjs && npm run seed",
     "seed:demo": "node scripts/seed-demo.mjs",
     "test": "jest --runInBand",
     "backfill:add-on-prices": "node scripts/backfill-add-on-prices.mjs"
