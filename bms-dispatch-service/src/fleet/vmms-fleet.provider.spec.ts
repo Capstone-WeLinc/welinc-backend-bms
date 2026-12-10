@@ -61,6 +61,14 @@ describe("VMMS fleet consumer", () => {
     await fleet.vehicles();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+  it("takes a maintenance truck's expected return date from VMMS (spec bms/0077)", async () => {
+    fetchMock.mockImplementation(async (input) => new Response(JSON.stringify(
+      String(input).endsWith("/garages")
+        ? { garages: [] }
+        : { vehicles: [{ ...vehicle, status: "UNDER_MAINTENANCE", expectedBackAt: "2026-12-20" }] },
+    ), { status: 200 }));
+    await expect(fleet.vehicles()).resolves.toMatchObject([{ expectedBackAt: "2026-12-20" }]);
+  });
   it("bypasses the list cache and refuses a newly unavailable vehicle", async () => {
     await fleet.vehicles();
     fetchMock.mockResolvedValueOnce(

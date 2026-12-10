@@ -1,6 +1,7 @@
-import { Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
+import { categoriesFor, mutedKinds } from './notification-categories';
 import { MAX_BATCH, type NotificationInput } from './notification-input';
 
 type Db = Prisma.TransactionClient | PrismaService;
@@ -88,7 +89,40 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async list(viewer: Viewer) {
-    return this.listWhere(visibleTo(viewer), viewer);
+    return this.listWhere(await this.bellWhere(viewer), viewer);
+  }
+
+  /** The web bell: what the person may see, less the categories they turned off (spec bms/0077). */
+  private async bellWhere(viewer: Viewer): Promise<Prisma.NotificationWhereInput> {
+    const kinds = mutedKinds(await this.mutedKeys(viewer));
+    return kinds.length ? { ...visibleTo(viewer), kind: { notIn: kinds } } : visibleTo(viewer);
+  }
+
+  private async mutedKeys(viewer: Viewer) {
+    const rows = await this.prisma.notificationMute.findMany({ where: { userId: viewer.userId }, select: { category: true } });
+    return rows.map((row) => row.category);
+  }
+
+  async preferences(viewer: Viewer) {
+    const muted = new Set(await this.mutedKeys(viewer));
+    return {
+      categories: categoriesFor(viewer.roles).map(({ key, group, label, description, required }) =>
+        ({ key, group, label, description, required, enabled: required || !muted.has(key) })),
+    };
+  }
+
+  async setPreference(viewer: Viewer, key: string, enabled: boolean) {
+    const category = categoriesFor(viewer.roles).find((item) => item.key === key);
+    if (!category) throw new NotFoundException('Notification category not found');
+    if (category.required) throw new BadRequestException('This notification cannot be turned off');
+    if (enabled) await this.prisma.notificationMute.deleteMany({ where: { userId: viewer.userId, category: key } });
+    else await this.prisma.notificationMute.createMany({ data: [{ userId: viewer.userId, category: key }], skipDuplicates: true });
+    return this.preferences(viewer);
+  }
+
+  async resetPreferences(viewer: Viewer) {
+    await this.prisma.notificationMute.deleteMany({ where: { userId: viewer.userId } });
+    return this.preferences(viewer);
   }
 
   async listMine(viewer: Viewer) {
@@ -132,7 +166,7 @@ export class NotificationsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async markAllRead(viewer: Viewer) {
-    return this.markAllWhere(visibleTo(viewer), viewer);
+    return this.markAllWhere(await this.bellWhere(viewer), viewer);
   }
 
   async markMineAllRead(viewer: Viewer) {

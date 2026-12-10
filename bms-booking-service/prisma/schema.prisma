@@ -279,6 +279,16 @@ model NotificationRead {
   @@map("notification_reads")
 }
 
+// Spec bms/0077: categories a person turned off in Notification settings. No row means on.
+model NotificationMute {
+  userId   String   @map("user_id") @db.Uuid
+  category String   @db.VarChar(60)
+  mutedAt  DateTime @default(now()) @map("muted_at") @db.Timestamptz(6)
+
+  @@id([userId, category])
+  @@map("notification_mutes")
+}
+
 // Customer emails wait here and are sent by a timer, retried with a growing wait on failure
 // (spec bms/0021). The content is rendered when queued, so a later edit can't change what was said.
 model CustomerEmail {
