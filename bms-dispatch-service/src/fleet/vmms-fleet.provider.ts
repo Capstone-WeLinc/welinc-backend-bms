@@ -177,6 +177,11 @@ export class VmmsFleetProvider implements FleetProvider {
       };
     });
   }
+  async maintenanceSchedules(): Promise<unknown[]> {
+    const answer = await this.ask<{ schedules: unknown[] }>("/vmms/fleet/maintenance-schedules");
+    if (!Array.isArray(answer.schedules)) throw unavailable();
+    return answer.schedules;
+  }
   async freshFleetSnapshot(): Promise<FleetVehicleSnapshot[]> {
     const answer = await this.ask<{ vehicles: FleetVehicle[] }>(VEHICLES_PATH);
     if (!Array.isArray(answer.vehicles)) throw unavailable();

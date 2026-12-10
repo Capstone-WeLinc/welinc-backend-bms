@@ -71,6 +71,7 @@ export class VmmsEventsService {
       });
       // A move that was in progress is dropped with it
       await tx.vmmsMaintenanceHold.updateMany({ where: { ...schedule, state: 'HELD' }, data: { state: 'RELEASED' } });
+      await tx.vmmsMaintenanceHold.updateMany({ where: { ...schedule, state: 'PENDING' }, data: { state: 'CANCELLED' } });
       await this.flowA.applyMaintenance(tx);
     });
     await this.flowA.syncAffectedBookingStatuses();

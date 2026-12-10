@@ -485,6 +485,11 @@ model VmmsMaintenanceHold {
   workOrderNumber       String?  @map("work_order_number") @db.VarChar(60)
   createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt             DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  // Set only on rows read from the VMMS schedule feed: PENDING, then CONFIRMED or REJECTED
+  scheduleVersion       Int?      @map("schedule_version")
+  reviewedBy            String?   @map("reviewed_by") @db.VarChar(100)
+  reviewedAt            DateTime? @map("reviewed_at") @db.Timestamptz(6)
+  reviewReason          String?   @map("review_reason") @db.VarChar(300)
 
   @@index([vehicleId, endDate])
   @@map("vmms_maintenance_holds")

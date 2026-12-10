@@ -24,6 +24,7 @@ export const CATEGORIES: readonly NotificationCategory[] = [
   { key: 'duplicate_bookings', group: 'Bookings', label: 'Possible duplicate bookings', description: 'A booking matches another one.', roles: [CS], kinds: ['booking.possible_duplicate'], required: true },
   { key: 'needs_reschedule', group: 'Bookings', label: 'Bookings that need a new date', description: 'A pre-trip problem means the booking has to move.', roles: [CS], kinds: ['booking.pre_trip.needs_reschedule'], required: true },
   { key: 'needs_assignment', group: 'Dispatch', label: 'Bookings that need a team', description: 'New and rescheduled bookings waiting for assignment.', roles: [OPS], kinds: ['booking.needs_assignment'], required: true },
+  { key: 'maintenance_reviews', group: 'Trucks', label: 'Maintenance schedules to review', description: 'VMMS scheduled maintenance that is waiting for your approval.', roles: [OPS], kinds: ['vmms.maintenance_review'], required: true },
   { key: 'crew_conflicts', group: 'Dispatch', label: 'Crew conflicts', description: 'Someone on leave still holds a trip.', roles: [OPS], kinds: ['crew.conflict'], required: true },
   { key: 'job_orders', group: 'Dispatch', label: 'Job orders', description: 'A job order is ready after a team is confirmed.', roles: [OPS], kinds: ['joborder.ready'], required: false },
   { key: 'booking_cancelled', group: 'Dispatch', label: 'Cancelled bookings', description: 'A booking was cancelled.', roles: [OPS], kinds: ['booking.cancelled'], required: false },

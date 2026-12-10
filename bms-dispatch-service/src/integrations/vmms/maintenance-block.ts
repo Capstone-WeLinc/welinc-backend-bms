@@ -18,7 +18,7 @@ export function activeMaintenance(db: Db, vehicleId: string, start: string, end:
       vehicleId,
       startDate: { lte: end },
       endDate: { gte: start },
-      OR: [{ state: 'CONFIRMED' }, { state: 'HELD', expiresAt: { gt: new Date() } }],
+      OR: [{ state: 'CONFIRMED' }, { state: 'PENDING' }, { state: 'HELD', expiresAt: { gt: new Date() } }],
     },
     orderBy: { startDate: 'asc' },
   });
@@ -33,6 +33,14 @@ export async function assertNoMaintenance(db: Db, vehicleId: string, date: strin
       statusCode: 409,
       code: 'VEHICLE_MAINTENANCE_BLOCKED',
       message: `Maintenance scheduled on this date (VMMS ${block.workOrderNumber}).`,
+    });
+  }
+  const pending = found.find((item) => item.state === 'PENDING');
+  if (pending) {
+    throw new ConflictException({
+      statusCode: 409,
+      code: 'VEHICLE_MAINTENANCE_PENDING',
+      message: `Maintenance on this date (VMMS ${pending.workOrderNumber}) is waiting for review.`,
     });
   }
   if (found.length) {

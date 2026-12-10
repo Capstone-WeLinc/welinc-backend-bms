@@ -98,7 +98,7 @@ export class MaintenanceService {
       }
       if (hold.state !== 'HELD' || hold.expiresAt <= new Date()) throw expired();
       await tx.vmmsMaintenanceHold.updateMany({
-        where: { maintenanceScheduleId: hold.maintenanceScheduleId, state: 'CONFIRMED' },
+        where: { maintenanceScheduleId: hold.maintenanceScheduleId, state: { in: ['CONFIRMED', 'PENDING'] } },
         data: { state: 'REPLACED' },
       });
       await tx.vmmsMaintenanceHold.update({
