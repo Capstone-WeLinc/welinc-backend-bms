@@ -81,6 +81,10 @@ bms/0045). It never creates trucks or auth accounts. From this root,
 `npm run seed` runs the four in the local containers. All seed entrypoints reject
 production without the job-only `SEED_ALLOW=staging` override.
 
+`npm run seed:reset` in booking, dispatch or completion empties that service's data
+first (price lists and the seeded crew stay), then seeds (spec bms/0078). The staging
+suite reseed uses it. Run all three, in that order, so the services agree.
+
 `npm run test:seed:integration` checks isolated real BMS databases/services with
 controlled upstream contracts. It requires the hosting-check runner/seed images
 and BMS database containers; it never resets the application's databases.

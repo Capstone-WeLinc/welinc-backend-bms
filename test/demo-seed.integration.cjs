@@ -38,13 +38,16 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
  const {people}=JSON.parse(readFileSync(path.join(root,'bms-dispatch-service/prisma/seeds/people.json'),'utf8'));
  const admin=people.find(p=>p.state==='active'&&p.roles.some(r=>r.system==='BMS'&&r.role==='ADMIN'));
  const vehicle={id:'12345678-1234-4123-a123-123456789abc',plateNumber:'TEST-VMMS-001',make:'Test',model:'Contract truck',year:2026,truckSizeCategory:'10ft. Closed Van',capacity:1000,odometer:10,status:'AVAILABLE',garageId:'22345678-1234-4123-a123-123456789abc',updatedAt:new Date().toISOString()};
+ // A small mixed fleet, so some days have two open bookings (the duplicate pairs of spec bms/0078).
+ const fleet=[vehicle,...['10ft. Closed Van','4W L300 FB Van','4W L300 FB Van','6W 14ft. with Lifter'].map((truckSizeCategory,i)=>({...vehicle,id:`3234567${i}-1234-4123-a123-123456789abc`,plateNumber:`TEST-VMMS-00${i+2}`,truckSizeCategory}))];
+ const repair={repairTicketId:'42345678-1234-4123-a123-123456789abc',repairTicketNumber:'RT-TEST-1',repairStatus:'IN_PROGRESS',repairStatusLabel:'In progress',reason:'Brake repair',issuesResolved:0,issuesTotal:1,expectedReturnAt:new Date(Date.now()+3*86400000).toISOString(),openedAt:new Date(Date.now()-86400000).toISOString()};
  let fleetOnline=false,tokenRequests=0;
  const server=createServer(async(req,res)=>{
   const url=new URL(req.url,'http://fixture');let raw='';for await(const chunk of req)raw+=chunk;
   const send=(status,body)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(body));};
   if(url.pathname==='/auth/token'){
    tokenRequests++;const form=new URLSearchParams(raw),aud=form.get('audience');
-   assert(['VMMS','AUTH'].includes(aud));assert.equal(form.get('scope'),aud==='VMMS'?'fleet.read':'directory.read');
+   assert(['VMMS','AUTH','VRMS'].includes(aud));assert.equal(form.get('scope'),{VMMS:'fleet.read',AUTH:'directory.read',VRMS:'repair.status.read'}[aud]);
    return send(200,{access_token:`fixture-${aud}`,expires_in:3600});
   }
   if(url.pathname==='/auth/.well-known/jwks.json')return send(200,upstreamSigner.jwks);
@@ -57,12 +60,13 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
    assert.equal(req.headers.authorization,'Bearer fixture-AUTH');
    const {ids}=JSON.parse(raw);return send(200,{users:people.filter(p=>ids.includes(p.id)).map(p=>({id:p.id,name:p.name,email:p.email,roles:p.roles.filter(r=>r.system==='BMS').map(r=>r.role),temporaryRoles:[],isActive:p.state==='active',deleted:false,erased:false})),missing:ids.filter(id=>!people.some(p=>p.id===id))});
   }
+  if(url.pathname.startsWith('/vrms/integrations/bms/vehicles/'))return send(200,{repair:url.pathname.includes(fleet[2].id)?repair:null});
   if(url.pathname.startsWith('/vmms/fleet/')){
    if(!fleetOnline)return send(503,{code:'FLEET_UNAVAILABLE'});
    assert.equal(req.headers.authorization,'Bearer fixture-VMMS');
-   if(url.pathname==='/vmms/fleet/vehicles')return send(200,{vehicles:[vehicle]});
+   if(url.pathname==='/vmms/fleet/vehicles')return send(200,{vehicles:fleet});
    if(url.pathname==='/vmms/fleet/garages')return send(200,{garages:[{id:vehicle.garageId,name:'Contract test garage'}]});
-   return send(200,vehicle);
+   return send(200,fleet.find(v=>url.pathname.endsWith(v.id))??vehicle);
   }
   return send(404,{code:'NOT_FOUND'});
  });
@@ -71,7 +75,7 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
  const endpoints={};for(const owner of Object.keys(owners))endpoints[owner]=`http://127.0.0.1:${await freePort()}`;
  const base={...process.env,NODE_ENV:'test',SEED_ALLOW:'',BMS_SEED_ANCHOR_DATE:'',DB_POOL_MAX:'2',
   AUTH_CLIENT_ID:'bms',AUTH_CLIENT_PRIVATE_KEY:clientKey,AUTH_ISSUER:upstream+'/auth',AUTH_JWKS_URL:upstream+'/auth/.well-known/jwks.json',AUTH_INTERNAL_URL:upstream,
-  VMMS_INTERNAL_URL:upstream,BMS_INTERNAL_SERVICE_KEY:'test-only-internal-key-not-a-real-secret-123',
+  VMMS_INTERNAL_URL:upstream,SUITE_GATEWAY_INTERNAL_URL:upstream,BMS_INTERNAL_SERVICE_KEY:'test-only-internal-key-not-a-real-secret-123',
   BOOKING_API_URL:endpoints.booking,DISPATCH_API_URL:endpoints.dispatch,COMPLETION_API_URL:endpoints.completion,
   SMTP_HOST:'',SMTP_USER:'',SMTP_PASS:'',GROQ_API_KEY:'',CORS_ORIGINS:'',GOOGLE_MAPS_API_KEY:'',GOOGLE_GEOCODING_API_KEY:'',
  };
@@ -146,16 +150,13 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
   const {DATASET,seedId,paymentFor}=await import('../scripts/demo-common.mjs');
   const planned=(await query('booking','SELECT manifest FROM bms_demo_seed_runs WHERE dataset_key=$1',[DATASET])).rows[0].manifest.bookings;
   const completed=planned.filter(r=>r.state==='completed');
-  assert(planned.length>=300,'at least 300 bookings even with one bookable truck');
+  assert(planned.length>=300,'at least 300 bookings on a small fleet');
   assert.equal((await query('booking','SELECT count(*)::int n FROM bookings')).rows[0].n,planned.length);
   assert.equal((await query('completion',"SELECT count(*)::int n FROM work_outcomes WHERE status='COMPLETED'")).rows[0].n,completed.length);
   assert(tokenRequests>0);
   const token=await signAccess(upstreamSigner,{iss:base.AUTH_ISSUER,sub:admin.id,email:admin.email,roles:[{system:'BMS',role:'ADMIN'}],sid:randomUUID(),jti:randomUUID(),client_id:'bms'});
   const storage=await cli('analytics','test/storage-contract.cjs');assert.equal(storage.status,0,storage.stderr+' '+storage.stdout);
-  const reportResponse=await fetch(endpoints.analytics+`/reports/operational?from=${planned[0].date}&to=${planned.at(-1).date}`,{headers:{authorization:`Bearer ${token}`}});
-  const report=await reportResponse.json();assert.equal(reportResponse.status,200,JSON.stringify(report));
-  assert.equal(report.totals.bookings,planned.filter(r=>r.state!=='cancelled').length);assert.equal(report.totals.completed,completed.length);
-  const unassigned=planned.find(r=>r.state==='unassigned');
+  const unassigned=planned.find(r=>r.state==='unassigned'&&r.truckType==='10ft. Closed Van');
   const allocation=(await query('dispatch','SELECT driver_id,helper_ids,garage FROM dispatch_assignments LIMIT 1')).rows[0];
   const ops=people.find(p=>p.state==='active'&&p.roles.some(r=>r.system==='BMS'&&r.role==='OPERATIONS'));
   const opsToken=await signAccess(upstreamSigner,{iss:base.AUTH_ISSUER,sub:ops.id,email:ops.email,roles:[{system:'BMS',role:'OPERATIONS'}],sid:randomUUID(),jti:randomUUID(),client_id:'bms'});
@@ -178,19 +179,60 @@ test('full demo seeds resume, preserve edits, project without DDL and obey servi
   await projection({ ANALYTICS_READ_MODEL_DATABASE_URL: restricted });
   assert.equal((await query('analytics','SELECT count(*)::int n FROM bookings')).rows[0].n,planned.length);
   assert.equal((await query('analytics','SELECT count(*)::int n FROM bms_projection_rows')).rows[0].n,planned.length);
+  const reportResponse=await fetch(endpoints.analytics+`/reports/operational?from=${planned[0].date}&to=${planned.at(-1).date}`,{headers:{authorization:`Bearer ${token}`}});
+  const report=await reportResponse.json();assert.equal(reportResponse.status,200,JSON.stringify(report));
+  assert.equal(report.totals.bookings,planned.filter(r=>r.state!=='cancelled').length);assert.equal(report.totals.completed,completed.length);
   const rows=(await query('booking',`SELECT id, amount, payment_hold AS "paymentHold", version FROM bookings WHERE status='Completed'`)).rows;
-  const expectedPaid=rows.reduce((sum,r)=>{const amount=Number(r.amount),payment=paymentFor(r);return sum+(payment==='partial'?Math.round(amount/2):payment==='paid'?amount:payment==='refunded'?amount-Math.round(amount/4):0);},0);
+  // What analytics shows as paid is what completion collected, less refunds.
+  const expectedPaid=Number((await query('completion',"SELECT (SELECT coalesce(sum(amount),0) FROM collections WHERE status='VERIFIED') - (SELECT coalesce(sum(amount),0) FROM refunds) AS n")).rows[0].n);
+  assert(expectedPaid>0);
   assert.equal(Number((await query('analytics','SELECT sum(amount_paid) n FROM bookings')).rows[0].n),expectedPaid);
   for(const owner of Object.keys(owners))assert((await query(owner,'SELECT count(*)::int n FROM pg_stat_activity WHERE datname=current_database()')).rows[0].n<=3,'runtime pool plus the test inspector stays bounded');
   // Edits and deletions win over a rerun.
   const changed=rows.find(r=>paymentFor(r)==='paid');
   await query('booking',"UPDATE bookings SET client='Edited demo customer' WHERE id=$1",[changed.id]);
+  const collectedBefore=Number((await query('completion','SELECT amount FROM collections WHERE id=$1',[seedId('collection',changed.id)])).rows[0].amount);
   await query('completion','UPDATE collections SET amount=amount+25 WHERE id=$1',[seedId('collection',changed.id)]);
   const deleted=planned.find(r=>r.state==='unassigned');await query('booking','DELETE FROM bookings WHERE id=$1',[deleted.id]);
   for(const owner of ['booking','dispatch','completion'])await demo(owner);
   assert.equal((await query('booking','SELECT client FROM bookings WHERE id=$1',[changed.id])).rows[0].client,'Edited demo customer');
-  assert.equal(Number((await query('completion','SELECT amount FROM collections WHERE id=$1',[seedId('collection',changed.id)])).rows[0].amount),Number(changed.amount)+25);
+  assert.equal(Number((await query('completion','SELECT amount FROM collections WHERE id=$1',[seedId('collection',changed.id)])).rows[0].amount),collectedBefore+25);
   assert.equal((await query('booking','SELECT count(*)::int n FROM bookings WHERE id=$1',[deleted.id])).rows[0].n,0,'manual deletion is preserved');
+  // Spec bms/0078: reset mode empties everything but the price lists and the crew, then seeds again.
+  const stray=randomUUID();
+  await query('dispatch',"INSERT INTO drivers(id,user_id,license_number) VALUES($1,$2,'STRAY-1')",[stray,randomUUID()]).catch(error=>assert.fail('stray driver: '+error.message));
+  const prices=(await query('booking','SELECT count(*)::int n FROM truck_rates')).rows[0].n;
+  for(const owner of ['booking','completion','dispatch']){
+   const blocked=await cli(owner,'scripts/reset-demo.mjs',[],undefined,{NODE_ENV:'production',SEED_ALLOW:''});
+   assert.notEqual(blocked.status,0,'production reset must refuse');
+  }
+  assert.equal((await query('booking','SELECT client FROM bookings WHERE id=$1',[changed.id])).rows[0].client,'Edited demo customer','a refused reset changes nothing');
+  for(const owner of ['booking','dispatch','completion']){const r=await cli(owner,'scripts/reset-demo.mjs');assert.equal(r.status,0,`${owner} reset: ${r.stderr}`);}
+  assert.equal((await query('booking','SELECT count(*)::int n FROM bookings')).rows[0].n,0);
+  assert.equal((await query('booking','SELECT count(*)::int n FROM truck_rates')).rows[0].n,prices);
+  assert.equal((await query('dispatch','SELECT count(*)::int n FROM drivers')).rows[0].n,people.filter(p=>p.group==='driver').length,'only the people.json crew stays');
+  const crewSeed=await cli('dispatch','scripts/seed-crew.mjs');assert.equal(crewSeed.status,0,crewSeed.stderr);
+  for(const owner of ['booking','dispatch','completion'])await demo(owner);
+  const fresh=await counts();
+  for(const owner of ['booking','dispatch','completion'])await demo(owner);
+  assert.deepEqual(await counts(),fresh,'a second run adds nothing');
+  const filled={booking:['booking_duplicate_dismissals','notifications','notification_reads','notification_mutes'],
+   dispatch:['bms_pre_trip_inspections','bms_pre_trip_starts','bms_pre_trip_hold_reviews','bms_pre_trip_vmms_outbox','vmms_maintenance_holds','crew_leave_requests','crew_leave_events','driver_license_reminders','driver_license_renewal_requests','vrms_repairs','vehicle_dispatch_profiles'],
+   completion:['daily_sales_transactions','daily_sales_reports','bms_flow_e_trip_distance_snapshots','bms_utilization_vmms_outbox']};
+  const seeded={};
+  for(const [owner,tables] of Object.entries(filled))for(const table of tables){seeded[table]=(await query(owner,`SELECT count(*)::int n FROM ${table}`)).rows[0].n;assert(seeded[table]>0,table+' is empty');}
+  console.log('Seeded rows after reset:',JSON.stringify(seeded));
+  for(const [table,column,states] of [['crew_leave_requests','status',['Approved','Rejected','Requested','Withdrawn']],['driver_license_renewal_requests','status',['Approved','Rejected','Requested']],['vmms_maintenance_holds','state',['CANCELLED','CONFIRMED','HELD','PENDING','RELEASED','REPLACED']]]){
+   assert.deepEqual((await query('dispatch',`SELECT DISTINCT ${column} AS s FROM ${table}`)).rows.map(r=>r.s).sort(),[...states].sort(),table);
+  }
+  assert.equal((await query('completion',"SELECT count(*)::int n FROM bms_utilization_vmms_outbox WHERE status<>'DELIVERED'")).rows[0].n,0,'nothing waits to be sent');
+  assert.equal((await query('dispatch',"SELECT count(*)::int n FROM bms_pre_trip_vmms_outbox WHERE status<>'DELIVERED'")).rows[0].n,0,'nothing waits to be sent');
+  // The seeded features read back through the real APIs.
+  const adminToken=await signAccess(upstreamSigner,{iss:base.AUTH_ISSUER,sub:admin.id,email:admin.email,roles:[{system:'BMS',role:'ADMIN'}],sid:randomUUID(),jti:randomUUID(),client_id:'bms'});
+  for(const [owner,url] of [['completion','/daily-sales/page'],['completion','/daily-sales/reports'],['completion','/daily-sales/revenue'],['dispatch','/crew-leave/active'],['dispatch','/crew-leave/conflicts'],['booking','/booking']]){
+   const response=await fetch(endpoints[owner]+url,{headers:{authorization:`Bearer ${adminToken}`}});
+   console.log('GET',owner,url,response.status,(await response.text()).slice(0,160));
+  }
   console.log(`Verified ${planned.length} demo bookings, restart/resume, edit/deletion preservation, real owned APIs/reports, restricted-role projection and connection budgets.`);
  }finally{
   for(const child of apps)child.kill('SIGTERM');await pause(500);

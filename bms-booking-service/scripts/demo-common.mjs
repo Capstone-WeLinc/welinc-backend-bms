@@ -6,7 +6,9 @@ import { createRequire } from 'node:module';
 export const DATASET = 'bms-demo-v3';
 export const MANILA = 'Asia/Manila';
 /** Raise it when the seeds write something new: the next plan then rewrites every demo booking nobody touched (spec bms/0045). */
-export const PLAN_FORMAT = 3;
+export const PLAN_FORMAT = 4;
+/** Seeded rows that belong to no booking are filed under this id (spec bms/0078). */
+export const NO_BOOKING = '00000000-0000-0000-0000-000000000000';
 
 export function seedError(code) { const error = new Error(code); error.seedCode = code; return error; }
 
@@ -341,6 +343,7 @@ export function planDemo({ anchor, trucks, rates, materials, lastNumbers = {}, k
     const twin = slot.find((p) => p.client === item.client && p.createdAt.slice(0, 16) === item.createdAt.slice(0, 16)) ?? slot.find((p) => p.client === item.client) ?? slot[0];
     if (twin) planned[planned.indexOf(twin)] = item; else planned.push(item);
   }
+  addDuplicates(planned, held, anchor);
   // Booking numbers follow the day each booking was made, after any real booking that day.
   planned.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const next = {}, used = new Set([...reserved, ...kept.map((item) => item.bookingNo)]);
@@ -355,6 +358,20 @@ export function planDemo({ anchor, trucks, rates, materials, lastNumbers = {}, k
     Object.assign(item, bookingDetails(item.bookingNo, item.rate, catalog));
   }
   return planned.sort((a, b) => `${a.date} ${dispatchTime(a.time)} ${a.bookingNo}`.localeCompare(`${b.date} ${dispatchTime(b.time)} ${b.bookingNo}`));
+}
+/**
+ * Spec bms/0078: two open bookings made twice, so the duplicate flag has something to show. The
+ * second of each pair takes the first one's client and pickup address.
+ */
+function addDuplicates(planned, held, anchor) {
+  const days = new Map();
+  for (const item of planned) {
+    if (held.has(item) || item.date <= anchor || item.state !== 'unassigned') continue;
+    days.set(item.date, [...(days.get(item.date) ?? []), item]);
+  }
+  for (const [first, second] of [...days.values()].filter((list) => list.length > 1).slice(0, 2)) {
+    for (const field of ['client', 'fullName', 'email', 'contact', 'pickup']) second[field] = first[field];
+  }
 }
 /** What the three seeds write for a planned booking, as of a plan's today. */
 function written({ id, createdAt, ...item }, anchor) {
@@ -407,6 +424,11 @@ export const KEYS = {
   bookings: 'id', internal_booking_commands: 'command_id', approval_audit_events: 'id',
   dispatch_assignments: 'id', dispatch_job_orders: 'id', work_outcomes: 'booking_uuid',
   collections: 'id', refunds: 'id', refund_requests: 'id', daily_submissions: 'date',
+  // Spec bms/0078
+  notifications: 'id', bms_pre_trip_inspections: 'id', bms_pre_trip_starts: 'id', bms_pre_trip_hold_reviews: 'id',
+  bms_pre_trip_vmms_outbox: 'event_id', vmms_maintenance_holds: 'id', crew_leave_requests: 'id', crew_leave_events: 'id',
+  driver_license_renewal_requests: 'id', driver_license_reminders: 'id', vrms_repairs: 'repair_ticket_id',
+  daily_sales_transactions: 'id', daily_sales_reports: 'id', bms_utilization_vmms_outbox: 'event_id',
 };
 /** Tables where an edit through the app moves updated_at away from created_at. */
 const EDITABLE = ['bookings', 'dispatch_assignments', 'dispatch_job_orders', 'work_outcomes'];
@@ -441,7 +463,7 @@ export async function insertOwned(db, owned, table, row, bookingId) {
 export async function removeStale(db, keep, order) {
   const { rows } = await db.query('SELECT table_name, record_id, booking_uuid FROM bms_demo_seed_records');
   const byBooking = new Map();
-  for (const row of rows) if (!keep(row.booking_uuid)) byBooking.set(row.booking_uuid, [...(byBooking.get(row.booking_uuid) ?? []), row]);
+  for (const row of rows) if (row.booking_uuid !== NO_BOOKING && !keep(row.booking_uuid)) byBooking.set(row.booking_uuid, [...(byBooking.get(row.booking_uuid) ?? []), row]);
   let removed = 0, kept = 0;
   for (const [, records] of byBooking) {
     let edited = false;
@@ -506,6 +528,17 @@ export function serviceAuth() {
   const tokens = async (audience, scope) => new ServiceTokenClient({ tokenUrl: `${internalUrl}/auth/token`, signer: await signer, audience, scope });
   return {
     async directory() { return new DirectoryClient(await tokens('AUTH', 'directory.read'), { internalUrl }); },
+    /** The open repair VRMS holds for a truck, if any (route C5). */
+    async activeRepair(vehicleId) {
+      const client = await tokens('VRMS', 'repair.status.read');
+      return client.withToken(async (token) => {
+        const response = await fetch(new URL(`/vrms/integrations/bms/vehicles/${vehicleId}/active-repair`, process.env.SUITE_GATEWAY_INTERNAL_URL), {
+          headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) throw seedError('VRMS_UNAVAILABLE');
+        return response.json();
+      });
+    },
     /** Every VMMS truck with the BMS truck type it can be booked as and its garage name. */
     async fleet() {
       const client = await tokens('VMMS', 'fleet.read');

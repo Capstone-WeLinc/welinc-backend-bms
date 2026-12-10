@@ -6,6 +6,8 @@ import {
   DATASET, TRUCK_TYPES, isDemoBooking, helpersFor, garageRoutes, dispatchTime, manilaToday, manilaTime, seedId, random,
   serviceAuth, internal, queries, ownedRecords, insertOwned, removeStale, transaction, seedError, reportSeedFailure,
 } from './demo-common.mjs';
+import { seedDispatchFeatures } from './seed-features.mjs';
+import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 
 /** Split people over the garages by how many trucks each has, so every garage gets a crew. */
@@ -34,13 +36,11 @@ async function main() {
     const result = await transaction(db, async () => {
       await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [DATASET]);
       // Rows of bookings booking removed (an old demo or plan) go too, unless someone edited them.
-      const stale = await removeStale(db, (bookingUuid) => known.has(bookingUuid), ['dispatch_job_orders', 'dispatch_assignments']);
+      const stale = await removeStale(db, (bookingUuid) => known.has(bookingUuid), ['bms_pre_trip_starts', 'bms_pre_trip_hold_reviews', 'bms_pre_trip_vmms_outbox', 'bms_pre_trip_inspections', 'dispatch_job_orders', 'dispatch_assignments']);
       const owned = await ownedRecords(db);
       const todo = demo
         .filter((b) => ['Assigned', 'Completed'].includes(b.status) && !owned.has(`dispatch_assignments:${b.id}`))
         .sort((a, b) => `${a.date} ${dispatchTime(a.preferredTime)}`.localeCompare(`${b.date} ${dispatchTime(b.preferredTime)}`));
-      if (!todo.length) return { inserted: 0, skipped: 0, ...stale };
-
       const trucks = (await auth.fleet()).filter((t) => t.truckType);
       const [driversResult, helpersResult, assignmentsResult] = await queries(db, [
         ['SELECT id, user_id FROM drivers WHERE is_active AND deleted_at IS NULL AND user_id IS NOT NULL ORDER BY user_id'],
@@ -110,9 +110,11 @@ async function main() {
         inserted++;
       }
       if (number > Number(firstNumber)) await db.query("SELECT setval('dispatch_job_order_no_seq', $1)", [number - 1]);
-      return { inserted, skipped, ...stale };
+      const { people } = JSON.parse(await readFile(new URL('../prisma/seeds/people.json', import.meta.url), 'utf8'));
+      const repairs = await seedDispatchFeatures(db, owned, { demo: new Set(demo.map((b) => b.id)), trucks, drivers, helpers, people, today, auth });
+      return { inserted, skipped, repairs, ...stale };
     });
-    console.log(`Dispatch demo: ${result.inserted} trips assigned${result.skipped ? `, ${result.skipped} left without a free truck or crew` : ''}; ${result.removed} old demo trips removed, ${result.kept} edited ones kept.`);
+    console.log(`Dispatch demo: ${result.inserted} trips assigned${result.skipped ? `, ${result.skipped} left without a free truck or crew` : ''}; ${result.removed} old demo trips removed, ${result.kept} edited ones kept; ${result.repairs} open VRMS repairs.`);
   } finally { await db.end(); }
 }
 main().catch(reportSeedFailure);
