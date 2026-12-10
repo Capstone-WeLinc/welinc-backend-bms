@@ -38,6 +38,8 @@ export interface FleetProvider {
   vehicles(): Promise<VehicleRecord[]>;
   /** Full, uncached A1 snapshot for availability reconciliation. */
   freshFleetSnapshot(): Promise<FleetVehicleSnapshot[]>;
+  /** VMMS's maintenance schedule feed, never cached (spec bms/0072). */
+  maintenanceSchedules(): Promise<unknown[]>;
   drivers(): Promise<DriverRecord[]>;
   assignmentResources(vehicleId: string, driverId: string): Promise<AssignmentResources>;
   /** Saves only the BMS details; a driver is never created or removed here (spec bms/0012). */

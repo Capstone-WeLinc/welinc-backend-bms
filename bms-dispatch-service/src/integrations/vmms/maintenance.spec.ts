@@ -11,6 +11,7 @@ const matches = (row: Row, where: Row): boolean => Object.entries(where).every((
     if ('lte' in want) return row[key] <= want.lte;
     if ('gte' in want) return row[key] >= want.gte;
     if ('gt' in want) return row[key] > want.gt;
+    if ('in' in want) return want.in.includes(row[key]);
   }
   return row[key] === want;
 });

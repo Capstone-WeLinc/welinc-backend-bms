@@ -82,6 +82,8 @@ export function validateEnv(
     }
   }
   result.BMS_VMMS_FLOW_F_ENABLED = String(raw.BMS_VMMS_FLOW_F_ENABLED) === "true";
+  if (raw.BMS_VMMS_SCHEDULE_FEED_ENABLED !== undefined && !["true", "false"].includes(String(raw.BMS_VMMS_SCHEDULE_FEED_ENABLED)))
+    invalid.push("BMS_VMMS_SCHEDULE_FEED_ENABLED");
   if (
     !Number.isInteger(result.TRUST_PROXY_HOPS) ||
     result.TRUST_PROXY_HOPS < 0 ||
