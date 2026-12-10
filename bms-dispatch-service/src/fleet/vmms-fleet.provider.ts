@@ -46,6 +46,8 @@ export type FleetVehicle = {
   availabilityVersion: number;
   garageId: string | null;
   updatedAt: string;
+  /** Date only (YYYY-MM-DD), set while under maintenance when VMMS knows it (spec bms/0077). */
+  expectedBackAt?: string | null;
 };
 // Kept here too for older imports; it lives with the crew roster now.
 export { permanentCrew } from "./crew-roster";
@@ -169,7 +171,8 @@ export class VmmsFleetProvider implements FleetProvider {
         driverId: p?.driverId ?? null,
         statusReason: p?.statusReason ?? null,
         statusSince: p?.statusSince ?? null,
-        expectedBackAt: p?.expectedBackAt ?? null,
+        // Maintenance dates are VMMS's; repair dates are VRMS's, kept in the profile (spec bms/0077).
+        expectedBackAt: v.status === "UNDER_MAINTENANCE" ? (v.expectedBackAt ?? null) : (p?.expectedBackAt ?? null),
         statusRemarks: p?.statusRemarks ?? null,
       };
     });

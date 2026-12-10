@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Headers, HttpCode, Param, Post, Put, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { BmsRoles, BookingAuthGuard } from '../booking-auth.guard';
@@ -27,6 +27,21 @@ export class NotificationsController {
 
   @Get()
   list(@Req() request: ViewerRequest) { return this.notifications.list(viewer(request)); }
+
+  @Get('preferences')
+  @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS')
+  preferences(@Req() request: ViewerRequest) { return this.notifications.preferences(viewer(request)); }
+
+  @Put('preferences/:key')
+  @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS')
+  setPreference(@Param('key') key: string, @Body() body: { enabled?: unknown }, @Req() request: ViewerRequest) {
+    if (typeof body?.enabled !== 'boolean') throw new BadRequestException('enabled must be true or false');
+    return this.notifications.setPreference(viewer(request), key, body.enabled);
+  }
+
+  @Post('preferences/reset') @HttpCode(200)
+  @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT', 'OPERATIONS')
+  resetPreferences(@Req() request: ViewerRequest) { return this.notifications.resetPreferences(viewer(request)); }
 
   @Get('mine')
   @BmsRoles('DRIVER', 'HELPER')

@@ -60,6 +60,7 @@ describe('Reading notifications', () => {
         findMany: jest.fn(async () => rows),
       },
       notificationRead: { createMany: jest.fn(async ({ data }) => { created.push(...data); return { count: data.length }; }) },
+      notificationMute: { findMany: jest.fn(async () => []) },
     };
     return { notifications: new NotificationsService(prisma as never), created };
   }
@@ -89,7 +90,7 @@ describe('Reading notifications', () => {
     const createMany = jest.fn(async () => ({ count: 1 }));
     const prisma = {
       notification: { findMany },
-      notificationRead: { createMany },
+      notificationMute: { findMany: jest.fn(async () => []) }, notificationRead: { createMany },
     };
     const notifications = new NotificationsService(prisma as never);
     await expect(notifications.markMineAllRead({ userId: ME, roles: ['DRIVER'] })).resolves.toEqual({ read: 1 });
@@ -107,7 +108,7 @@ describe('Reading notifications', () => {
       { ...base, id: 'n1', bookingUuid: BOOKING.id, booking: { bookingNo: BOOKING.bookingNo } },
       { ...base, id: 'n2', bookingUuid: null, booking: null, reads: [{ readAt: new Date() }] },
     ];
-    const prisma = { notification: { findMany: jest.fn(async () => rows), count: jest.fn(async () => 1) } };
+    const prisma = { notificationMute: { findMany: jest.fn(async () => []) }, notification: { findMany: jest.fn(async () => rows), count: jest.fn(async () => 1) } };
     const result = await new NotificationsService(prisma as never).list({ userId: ME, roles: ['DRIVER'] });
     expect(result.items).toEqual([
       expect.objectContaining({ id: 'n1', bookingUuid: BOOKING.id, bookingNo: 'BN-2026-0001', read: false }),
