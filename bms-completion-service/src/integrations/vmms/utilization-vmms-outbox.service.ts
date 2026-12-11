@@ -18,7 +18,7 @@ const RETRYABLE_STATUSES = new Set([401, 403, 408, 429]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_SUMMARY_TRIPS = 1_000;
-const MAX_TOTAL_DISTANCE_KM = 9_999_999_999.999;
+const MAX_TOTAL_DISTANCE_KM = 2_147_483_647;
 const DISTANCE_LOOKUP_CONCURRENCY = 5;
 
 export type FlowEUtilizationEvent = {

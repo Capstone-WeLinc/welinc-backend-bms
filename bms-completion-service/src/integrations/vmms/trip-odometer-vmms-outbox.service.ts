@@ -13,6 +13,7 @@ export const FLOW_D_GIVE_UP_MS = 24 * 60 * 60_000;
 export const FLOW_D_BATCH_SIZE = 25;
 
 const RETRYABLE_STATUSES = new Set([401, 403, 408, 429]);
+const MAX_VMMS_ODOMETER_KM = 2_147_483_647;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export type FlowDOdometerEvent = {
@@ -58,7 +59,8 @@ export function isFlowDOdometerEvent(value: unknown, expectedEventId?: string): 
     (expectedEventId === undefined || event.eventId === expectedEventId) &&
     typeof event.tripId === 'string' && UUID.test(event.tripId) &&
     typeof event.vmmsVehicleId === 'string' && UUID.test(event.vmmsVehicleId) &&
-    typeof event.odometerKm === 'number' && Number.isSafeInteger(event.odometerKm) && event.odometerKm > 0 &&
+    typeof event.odometerKm === 'number' && Number.isSafeInteger(event.odometerKm) &&
+    event.odometerKm > 0 && event.odometerKm <= MAX_VMMS_ODOMETER_KM &&
     typeof event.completedAt === 'string' && /^\d{4}-\d{2}-\d{2}T.*Z$/.test(event.completedAt) &&
     Number.isFinite(Date.parse(event.completedAt));
 }
@@ -108,7 +110,12 @@ export class TripOdometerVmmsOutboxService implements OnModuleInit, OnModuleDest
     };
 
     let blockReason = input.tripContextError;
-    if (!blockReason && (!Number.isSafeInteger(input.odometerKm) || input.odometerKm === null || input.odometerKm <= 0)) {
+    if (!blockReason && (
+      !Number.isSafeInteger(input.odometerKm) ||
+      input.odometerKm === null ||
+      input.odometerKm <= 0 ||
+      input.odometerKm > MAX_VMMS_ODOMETER_KM
+    )) {
       blockReason = 'INVALID_ODOMETER_READING';
     }
     if (!blockReason && !input.completedAt) blockReason = 'MISSING_DRIVER_SUBMIT_TIME';
