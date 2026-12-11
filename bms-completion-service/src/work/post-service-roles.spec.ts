@@ -43,11 +43,51 @@ describe('add-on pricing', () => {
     expect(addOnKey('Cling  Wrap')).toBe(addOnKey('clingwrap'));
   });
 
-  it('prices from the catalog, drops repeats and refuses unknown names', async () => {
+  it('prices repeated names as quantity and refuses unknown names', async () => {
     await expect(priceAddOns(['20×20×20 Box', 'cling wrap', 'Cling Wrap'], [], catalog))
-      .resolves.toEqual({ items: [{ name: '20x20x20 Box', price: 130 }, { name: 'Cling Wrap', price: 400 }], total: 530 });
+      .resolves.toEqual({
+        items: [
+          { name: '20x20x20 Box', price: 130, quantity: 1 },
+          { name: 'Cling Wrap', price: 400, quantity: 2 },
+        ],
+        total: 930,
+      });
     await expect(priceAddOns(['Gold leaf'], [], catalog)).rejects.toThrow('Unknown add-on: Gold leaf');
     await expect(priceAddOns([], [], async () => { throw new Error('not read'); })).resolves.toEqual({ items: [], total: 0 });
+  });
+
+  it('calculates fractional unit prices in integer cents', async () => {
+    await expect(priceAddOns(
+      ['Tape', 'Tape', 'Tape'],
+      [],
+      async () => [{ name: 'Tape', price: 0.1 }],
+    )).resolves.toEqual({
+      items: [{ name: 'Tape', price: 0.1, quantity: 3 }],
+      total: 0.3,
+    });
+  });
+
+  it('uses the requested quantity when Customer Service changes a saved quantity', async () => {
+    await expect(priceAddOns(
+      ['20x20x20 Box'],
+      [{ name: '20x20x20 Box', price: 130, quantity: 3 }],
+      async () => { throw new Error('catalog should not be read'); },
+    )).resolves.toEqual({
+      items: [{ name: '20x20x20 Box', price: 130, quantity: 1 }],
+      total: 130,
+    });
+  });
+
+  it('preserves saved quantities when a retry resends an unchanged add-on', async () => {
+    await expect(priceAddOns(
+      ['20x20x20 Box'],
+      [{ name: '20x20x20 Box', price: 130, quantity: 3 }],
+      async () => { throw new Error('catalog should not be read'); },
+      true,
+    )).resolves.toEqual({
+      items: [{ name: '20x20x20 Box', price: 130, quantity: 3 }],
+      total: 390,
+    });
   });
 
   it('adds the add-ons to the booking amount', () => {
