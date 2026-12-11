@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import { BookingAuthGuard, BmsRoles } from '../booking-auth.guard';
 import { BookingService } from './booking.service';
 import { bookingPageQuery } from './booking-page';
+import { bookingArchivePageQuery } from './booking-archive-page';
 import { CreateBookingDto, UpdateBookingDto } from './booking.dto';
 import { BookingRouteDto } from './booking-route.dto';
 import { BookingRouteService } from './booking-route.service';
@@ -33,13 +34,17 @@ export class BookingController {
 
   @Get()
   @BmsRoles('ADMIN', 'OPERATIONS', 'CUSTOMER_SUPPORT')
-  list() { return this.bookings.list(); }
+  list() { return this.bookings.listActive(); }
 
   // Spec bms/0033: before `:id`, so "dashboard" is never read as a booking id
   /** Spec bms/0041: one page of the Admin and CS Bookings lists, filtered and counted in the database. Before `:id`. */
   @Get('page')
   @BmsRoles('ADMIN', 'OPERATIONS', 'CUSTOMER_SUPPORT')
   page(@Query() query: Record<string, string | undefined>) { return this.bookings.page(bookingPageQuery(query)); }
+
+  @Get('archive/page')
+  @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')
+  archivePage(@Query() query: Record<string, string | undefined>) { return this.bookings.archivePage(bookingArchivePageQuery(query)); }
 
   @Get('dashboard')
   @BmsRoles('ADMIN', 'CUSTOMER_SUPPORT')

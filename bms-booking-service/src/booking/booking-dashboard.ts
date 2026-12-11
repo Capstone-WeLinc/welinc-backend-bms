@@ -7,7 +7,7 @@ import type { PrismaService } from '../prisma.service';
  * text, so ranges compare as text. "Today" is Manila's, as on the dashboards.
  */
 
-/** Bookings a dashboard leaves out everywhere ("Cancelled", as `normalizeBookingStatus` keeps it). */
+/** Bookings a dashboard leaves out everywhere ("Cancelled", and any archived booking). */
 const CANCELLED = 'Cancelled';
 /** The statuses the dashboards read as "For Plotting" (web `normalizeBookingStatus`). */
 export const FOR_PLOTTING = ['For Plotting', 'Discrepancy', 'For Correction'];
@@ -61,20 +61,20 @@ export async function bookingDashboard(prisma: PrismaService, now = new Date()) 
   const period = statusRange(today);
   const startOfToday = new Date(`${today}T00:00:00+08:00`);
   const startOfTomorrow = new Date(`${addDays(today, 1)}T00:00:00+08:00`);
-  const active = { status: { not: CANCELLED } };
+  const active = { status: { not: CANCELLED }, archivedAt: null };
   const [byDate, todays, receivedToday, nextDays, latest, pastDueBeforeToday, byStatus, byWeek] = await Promise.all([
     prisma.booking.groupBy({ by: ['date'], where: { ...active, date: { gte: range.from, lte: range.to } }, _count: { _all: true } }),
     // Spec bms/0046: only what the CS cards need to know which of today's are past pickup unplotted
     prisma.booking.findMany({ where: { ...active, date: today }, select: { date: true, status: true, preferredTime: true } }),
-    // Every booking made today, cancelled or not, as the CS card counted it
-    prisma.booking.count({ where: { createdAt: { gte: startOfToday, lt: startOfTomorrow } } }),
+    // Every active booking made today, cancelled or not, as the CS card counted it
+    prisma.booking.count({ where: { archivedAt: null, createdAt: { gte: startOfToday, lt: startOfTomorrow } } }),
     prisma.booking.count({ where: { ...active, date: { gt: today, lte: addDays(today, UPCOMING_DAYS) } } }),
     prisma.booking.findMany({ where: active, orderBy: { createdAt: 'desc' }, take: LATEST }),
     // Still to plot and its date has gone by; today's are decided by pickup time on the page
-    prisma.booking.count({ where: { status: { in: FOR_PLOTTING }, date: { lt: today } } }),
-    // Spec bms/0046: every status in the period, cancelled included, as the Monthly report counts them.
+    prisma.booking.count({ where: { archivedAt: null, status: { in: FOR_PLOTTING }, date: { lt: today } } }),
+    // Spec bms/0046: every active status in the period, cancelled included, as the Monthly report counts them.
     // "Before the next day" keeps a date saved with a time on the period's last day.
-    prisma.booking.groupBy({ by: ['status'], where: { date: { gte: period.from, lt: addDays(period.to, 1) } }, _count: { _all: true } }),
+    prisma.booking.groupBy({ by: ['status'], where: { archivedAt: null, date: { gte: period.from, lt: addDays(period.to, 1) } }, _count: { _all: true } }),
     // Spec bms/0046: active bookings by service date across the current Manila week.
     prisma.booking.groupBy({ by: ['date'], where: { ...active, date: { gte: week.from, lt: addDays(week.to, 1) } }, _count: { _all: true } }),
   ]);

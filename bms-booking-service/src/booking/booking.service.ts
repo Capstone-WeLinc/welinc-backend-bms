@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { createHash, randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { bookingPage, type BookingPageQuery } from './booking-page';
+import { bookingArchivePage, type BookingArchivePageQuery } from './booking-archive-page';
 import { PrismaService } from '../prisma.service';
 import { CustomerNotificationService, type AssignedTeam } from './customer-notification.service';
 import { CreateBookingDto, UpdateBookingDto } from './booking.dto';
@@ -69,8 +70,67 @@ export class BookingService {
 
   list() { return this.prisma.booking.findMany({ orderBy: { createdAt: 'desc' } }); }
 
+  listActive() { return this.prisma.booking.findMany({ where: { archivedAt: null }, orderBy: { createdAt: 'desc' } }); }
+
   /** Spec bms/0041: one page of the Bookings lists. */
   page(query: BookingPageQuery) { return bookingPage(this.prisma, query); }
+
+  /** Spec bms/0080: searchable archive history, visible to Admin and Customer Service. */
+  archivePage(query: BookingArchivePageQuery) { return bookingArchivePage(this.prisma, query); }
+
+  /** Spec bms/0080: only the internal completion-service job may archive completed bookings. */
+  async archiveCompleted(input: unknown) {
+    if (!Array.isArray(input) || input.length < 1 || input.length > 100) {
+      throw new BadRequestException('bookings must contain 1 to 100 items');
+    }
+    const itemsById = new Map<string, { id: string; businessDate: string }>();
+    for (const item of input) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) throw new BadRequestException('Each booking must include an id and businessDate');
+      const { id, businessDate } = item as Record<string, unknown>;
+      if (typeof id !== 'string' || !uuid(id) || typeof businessDate !== 'string' || !calendarDate(businessDate)) {
+        throw new BadRequestException('Each booking must include a valid id and YYYY-MM-DD businessDate');
+      }
+      const previous = itemsById.get(id);
+      if (previous && previous.businessDate !== businessDate) throw new BadRequestException('A booking cannot be archived for multiple business dates');
+      itemsById.set(id, { id, businessDate });
+    }
+    const items = [...itemsById.values()];
+
+    return this.prisma.$transaction(async (tx) => {
+      const ids = items.map((item) => item.id);
+      const bookings = await tx.booking.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, status: true, date: true, archivedAt: true, archiveBusinessDate: true },
+      });
+      const byId = new Map(bookings.map((booking) => [booking.id, booking]));
+      const archived: string[] = [];
+      const alreadyArchived: string[] = [];
+      const now = new Date();
+
+      for (const item of items) {
+        const booking = byId.get(item.id);
+        if (!booking) throw new BadRequestException(`Booking ${item.id} was not found`);
+        if (booking.archivedAt) {
+          if (booking.archiveBusinessDate !== item.businessDate) {
+            throw new BadRequestException(`Booking ${item.id} is already archived for another business date`);
+          }
+          alreadyArchived.push(item.id);
+          continue;
+        }
+        if (booking.status !== 'Completed' || booking.date.slice(0, 10) !== item.businessDate) {
+          throw new BadRequestException(`Booking ${item.id} is not completed for ${item.businessDate}`);
+        }
+        const result = await tx.booking.updateMany({
+          where: { id: item.id, status: 'Completed', date: { startsWith: item.businessDate }, archivedAt: null },
+          data: { archivedAt: now, archiveBusinessDate: item.businessDate, archivedBy: 'SYSTEM' },
+        });
+        if (result.count !== 1) throw new BadRequestException(`Booking ${item.id} changed during archiving`);
+        archived.push(item.id);
+      }
+
+      return { archived, alreadyArchived };
+    });
+  }
 
   /** Spec bms/0037: bookings changed since an ISO time, for the analytics projection's 10-second runs. */
   changedSince(since: unknown) {
