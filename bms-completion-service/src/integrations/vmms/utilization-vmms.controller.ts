@@ -6,16 +6,17 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 
 @Controller('admin/vmms-utilization')
 @UseGuards(CompletionAuthGuard)
-@BmsRoles('ADMIN')
 export class UtilizationVmmsController {
   constructor(private readonly flowE: UtilizationVmmsOutboxService) {}
 
   @Get()
+  @BmsRoles('ADMIN', 'OPERATIONS')
   list() {
     return this.flowE.list();
   }
 
   @Post('generate')
+  @BmsRoles('OPERATIONS')
   generate(@Body() body: { vmmsVehicleId?: unknown; periodStart?: unknown; periodEnd?: unknown }) {
     const vmmsVehicleId = String(body?.vmmsVehicleId ?? '');
     const periodStart = String(body?.periodStart ?? '');
@@ -28,6 +29,7 @@ export class UtilizationVmmsController {
   }
 
   @Post(':eventId/retry')
+  @BmsRoles('OPERATIONS')
   retry(@Param('eventId') eventId: string) {
     return this.flowE.retryFailed(eventId);
   }
