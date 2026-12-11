@@ -27,8 +27,9 @@ export class ApprovalsController {
   }
 
   @Post(':type/:id/approve') @BmsRoles('ADMIN')
-  approve(@Param('type') type: 'booking' | 'refund' | 'crew', @Param('id') id: string, @Req() request: ActorRequest) {
-    return this.approvals.decide(type, id, actor(request), 'approve');
+  approve(@Param('type') type: 'booking' | 'refund' | 'crew', @Param('id') id: string, @Body() body: Record<string, unknown> | undefined, @Req() request: ActorRequest) {
+    const reason = type === 'crew' ? String(body?.reason ?? '') : '';
+    return this.approvals.decide(type, id, actor(request), 'approve', reason);
   }
 
   @Post(':type/:id/reject') @BmsRoles('ADMIN')
