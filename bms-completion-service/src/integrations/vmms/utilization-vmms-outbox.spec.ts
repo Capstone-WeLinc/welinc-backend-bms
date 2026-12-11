@@ -61,6 +61,8 @@ describe('Flow E utilization outbox', () => {
   it('validates the minimal bounded payload', () => {
     expect(isFlowEUtilizationEvent(event(), EVENT)).toBe(true);
     expect(isFlowEUtilizationEvent(event({ totalDistanceKm: -1 }), EVENT)).toBe(false);
+    expect(isFlowEUtilizationEvent(event({ totalDistanceKm: 2_147_483_647 }), EVENT)).toBe(true);
+    expect(isFlowEUtilizationEvent(event({ totalDistanceKm: 2_147_483_647.001 }), EVENT)).toBe(false);
     expect(isFlowEUtilizationEvent(event({ totalDistanceKm: 10_000_000_000 }), EVENT)).toBe(false);
     expect(isFlowEUtilizationEvent(event({ completedTripCount: 1.5 }), EVENT)).toBe(false);
     expect(isFlowEUtilizationEvent(event({ unexpected: 'value' }), EVENT)).toBe(false);

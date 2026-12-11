@@ -38,6 +38,19 @@ describe('Flow D odometer outbox', () => {
     }));
   });
 
+  it('blocks a missing BMS reading without preventing post-service finalization', async () => {
+    const { service, create, tx } = createService(true);
+    await service.createForFinalization(tx as never, reading({ odometerKm: null }) as never);
+
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: 'BLOCKED',
+        blockReason: 'INVALID_ODOMETER_READING',
+        payload: expect.objectContaining({ odometerKm: null }),
+      }),
+    }));
+  });
+
   it('keeps a valid candidate blocked while delivery is disabled', async () => {
     const { service, create, tx } = createService(false);
     await service.createForFinalization(tx as never, reading() as never);
@@ -114,5 +127,28 @@ describe('Flow D odometer outbox', () => {
 
     const disabled = new TripOdometerVmmsOutboxService({} as never, {} as never, { get: () => false } as never);
     await expect(disabled.retryFailed(BOOKING)).rejects.toThrow(ConflictException);
+  });
+
+  it('accepts the VMMS maximum odometer and blocks values above it', async () => {
+    const atLimit = createService(true);
+    await atLimit.service.createForFinalization(
+      atLimit.tx as never,
+      reading({ odometerKm: 2_147_483_647 }) as never,
+    );
+    expect(atLimit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'PENDING', blockReason: null }),
+    }));
+
+    const overLimit = createService(true);
+    await overLimit.service.createForFinalization(
+      overLimit.tx as never,
+      reading({ odometerKm: 2_147_483_648 }) as never,
+    );
+    expect(overLimit.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        status: 'BLOCKED',
+        blockReason: 'INVALID_ODOMETER_READING',
+      }),
+    }));
   });
 });
