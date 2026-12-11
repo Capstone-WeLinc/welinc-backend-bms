@@ -65,7 +65,6 @@ const vehicleUnavailable = (message: string) =>
 @Injectable()
 export class VmmsFleetProvider implements FleetProvider {
   private readonly tokens: ServiceTokenClient;
-  private readonly scheduleTokens: ServiceTokenClient;
   private readonly root: string;
   private readonly cache = new Map<string, { until: number; value: unknown }>();
   // The last answer VMMS gave for each cached list, kept for when VMMS can't be reached (spec
@@ -87,12 +86,6 @@ export class VmmsFleetProvider implements FleetProvider {
       signer,
       audience: "VMMS",
       scope: "fleet.read",
-    });
-    this.scheduleTokens = new ServiceTokenClient({
-      tokenUrl: `${verify.internalUrl}/auth/token`,
-      signer,
-      audience: "VMMS",
-      scope: "maintenance.schedule.read",
     });
   }
   async close() {}
@@ -191,7 +184,7 @@ export class VmmsFleetProvider implements FleetProvider {
     let cursor: string | null = null;
     do {
       const query: string = cursor ? `?limit=100&cursor=${encodeURIComponent(cursor)}` : "?limit=100";
-      const page: { items?: unknown; nextCursor?: unknown } = await this.ask(SCHEDULES_PATH + query, false, this.scheduleTokens);
+      const page: { items?: unknown; nextCursor?: unknown } = await this.ask(SCHEDULES_PATH + query);
       if (!Array.isArray(page?.items)) throw unavailable();
       items.push(...page.items);
       const next = typeof page.nextCursor === "string" ? page.nextCursor : null;
