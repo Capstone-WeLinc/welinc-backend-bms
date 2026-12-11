@@ -1,4 +1,5 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { ApprovalsController } from './approvals.controller';
 import { ApprovalsService } from './approvals.service';
 
 /** Crew leave requests join the Admin Approvals queue from the dispatch service (spec bms/0003). */
@@ -57,6 +58,15 @@ describe('Approvals – crew leave', () => {
     const call = calls.find((c) => c.url.includes('/crew-leave/c1/reject'))!;
     expect(call.init?.method).toBe('POST');
     expect(JSON.parse(String(call.init?.body))).toEqual({ actor: 'admin-1', reason: 'No proof' });
+  });
+
+  it('passes an Admin approval note through to dispatch', async () => {
+    const { service, calls } = setup(() => ({ status: 200, body: { id: 'c1', status: 'Approved' } }));
+    const controller = new ApprovalsController(service);
+    const request = { bmsIdentity: { sub: 'admin-1' } } as Parameters<ApprovalsController['approve']>[3];
+    await controller.approve('crew', 'c1', { reason: 'Coverage is confirmed.' }, request);
+    const call = calls.find((entry) => entry.url.includes('/crew-leave/c1/approve'))!;
+    expect(JSON.parse(String(call.init?.body))).toEqual({ actor: 'admin-1', reason: 'Coverage is confirmed.' });
   });
 
   it('shows dispatch refusals to Admin as conflicts', async () => {

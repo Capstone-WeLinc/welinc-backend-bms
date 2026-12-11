@@ -222,6 +222,15 @@ describe('Crew leave', () => {
       expect(db.crewLeaveEvent.rows.map((e: Row) => e.action)).toEqual(['filed', 'approved']);
     });
 
+    it('stores an optional Admin note on an approved leave request and its audit event', async () => {
+      const s = setup();
+      const r = await s.fileSelf(leave({ startDate: plus(1), endDate: plus(2) }), DRIVER_USER);
+      const note = 'Coverage is confirmed.';
+      const decided = await s.decide(r.id, ADMIN, 'approve', note);
+      expect(decided.decisionReason).toBe(note);
+      expect(db.crewLeaveEvent.rows.at(-1)).toEqual(expect.objectContaining({ action: 'approved', reason: note }));
+    });
+
     it('confirming an emergency is recorded as "confirmed"', async () => {
       const s = setup();
       const r = await s.fileSelf(emergency(), DRIVER_USER);
