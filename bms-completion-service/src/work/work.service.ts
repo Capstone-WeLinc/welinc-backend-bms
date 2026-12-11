@@ -10,6 +10,7 @@ import { amountDueCents, postServiceStatusOf, priceAddOns, storedAddOns } from '
 import { TripOdometerVmmsOutboxService } from '../integrations/vmms/trip-odometer-vmms-outbox.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_POST_SERVICE_ADD_ON_UNITS = 50;
 
 /** The mobile app's payment choices, as the web's Daily Sales names them (spec bms/0022). */
 const REPORTED_PAYMENT: Record<string, string> = { CASH: 'Cash', BANK_TRANSFER: 'BDO', GCASH: 'GCash', XENDIT: 'Xendit' };
@@ -537,7 +538,7 @@ export class WorkService {
       throw new ForbiddenException("This job order isn't assigned to you as driver");
     }
     const addOns = body.addOns ?? [];
-    if (!Array.isArray(addOns) || addOns.length > 50 || addOns.some((item) => typeof item !== 'string' || !item.trim() || item.length > 150)) {
+    if (!Array.isArray(addOns) || addOns.length > MAX_POST_SERVICE_ADD_ON_UNITS || addOns.some((item) => typeof item !== 'string' || !item.trim() || item.length > 150)) {
       throw new BadRequestException('Invalid add-ons');
     }
     if (body.serviceCompleted !== undefined && typeof body.serviceCompleted !== 'boolean' ||
@@ -555,9 +556,6 @@ export class WorkService {
       throw new BadRequestException('Invalid closing odometer reading');
     }
     const reportedVmmsVehicleId = await this.dispatch.assignedVehicleId(bookingUuid);
-    if (reportedVmmsVehicleId && odometerKm === null) {
-      throw new BadRequestException('Enter the closing odometer reading in kilometres');
-    }
     const submittedAt = body.submittedAt == null ? null : new Date(String(body.submittedAt));
     if (submittedAt && !Number.isFinite(submittedAt.getTime())) throw new BadRequestException('Invalid submission time');
     if (body.baseVersion != null && typeof body.baseVersion !== 'string') throw new BadRequestException('Invalid version');
@@ -589,7 +587,8 @@ export class WorkService {
     const arrivalTime = input.arrivalTime == null ? null : String(input.arrivalTime);
     const additionalMaterials = input.additionalMaterials ?? [];
     if (completionNotes && completionNotes.length > 5000 || issueDetails && issueDetails.length > 5000 ||
-      issueReported && !issueDetails || !Array.isArray(additionalMaterials) || additionalMaterials.some((item) => typeof item !== 'string') ||
+      issueReported && !issueDetails || !Array.isArray(additionalMaterials) ||
+      additionalMaterials.length > MAX_POST_SERVICE_ADD_ON_UNITS || additionalMaterials.some((item) => typeof item !== 'string') ||
       arrivalTime && !/^(?:([01]\d|2[0-3]):[0-5]\d|(?:0?[1-9]|1[0-2]):[0-5]\d\s*(?:AM|PM))$/i.test(arrivalTime)) {
       throw new BadRequestException('Invalid work completion details');
     }
@@ -606,7 +605,12 @@ export class WorkService {
     // Only the finalize route closes a record, so a save always leaves it open.
     const postServiceStatus = postServiceStatusOf({ issueReported, finalized: false });
     // Add-ons are priced from booking's catalog; ones the record already had keep their saved price.
-    const addOns = await priceAddOns(additionalMaterials as string[], storedAddOns(existing?.addOnItems), () => this.bookings.protectiveMaterials());
+    const addOns = await priceAddOns(
+      additionalMaterials as string[],
+      storedAddOns(existing?.addOnItems),
+      () => this.bookings.protectiveMaterials(),
+      source.kind === 'retry',
+    );
     const commandId = existing?.confirmCommandId ?? (complete ? randomUUID() : null);
     const fields = {
       postServiceStatus, arrivalTime, additionalMaterials: addOns.items.map((item) => item.name),

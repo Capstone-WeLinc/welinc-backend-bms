@@ -131,12 +131,33 @@ describe('WorkService.submitFromTeam', () => {
     expect(outcomes[0]).toMatchObject({ status: 'COMPLETED', postServiceStatus: 'Issue Reported', finalized: false });
   });
 
-  it('requires a valid odometer reading when a VMMS vehicle is assigned', async () => {
+  it('allows an omitted odometer with a VMMS vehicle and validates readings when supplied', async () => {
     const service = setup();
-    await expect(service.submitFromTeam(BOOKING, form({ odometerKm: null }), DRIVER)).rejects.toBeInstanceOf(BadRequestException);
+    await service.submitFromTeam(BOOKING, form({ odometerKm: null }), DRIVER);
+    expect(outcomes[0]).toMatchObject({
+      reportedOdometerKm: null,
+      reportedVmmsVehicleId: 'vmms-vehicle-1',
+      flowDEligible: true,
+    });
     await expect(service.submitFromTeam(BOOKING, form({ odometerKm: -1 }), DRIVER)).rejects.toBeInstanceOf(BadRequestException);
     await expect(service.submitFromTeam(BOOKING, form({ odometerKm: 123.456 }), DRIVER)).rejects.toBeInstanceOf(BadRequestException);
     await expect(service.submitFromTeam(BOOKING, form({ odometerKm: 10000000000 }), DRIVER)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('finalizes a post-service submission without an odometer and passes no reading to Flow D', async () => {
+    const service = setup();
+    const submitted = await service.submitFromTeam(BOOKING, form({ odometerKm: null }), DRIVER);
+
+    await service.finalize(BOOKING, { version: submitted.version }, CS);
+
+    expect(outcomes[0]).toMatchObject({ finalized: true, reportedOdometerKm: null });
+    expect((service as any).flowDOutbox.createForFinalization).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        expectedVmmsVehicleId: 'vmms-vehicle-1',
+        odometerKm: null,
+      }),
+    );
   });
 
   it('keeps decimal BMS readings and finalizes while handing Flow D the raw reading and trip context', async () => {
@@ -391,11 +412,42 @@ describe('WorkService.finalize (spec bms/0039)', () => {
 describe('Add-on pricing (spec bms/0039)', () => {
   it('prices add-ons from the catalog, matching "20×20×20 Box" to "20x20x20 Box"', async () => {
     const service = setup();
-    await service.submitFromTeam(BOOKING, form({ addOns: ['20×20×20 Box', 'cling wrap'] }), DRIVER);
+    await service.submitFromTeam(BOOKING, form({ addOns: ['20×20×20 Box', '20x20x20 Box', 'cling wrap'] }), DRIVER);
     expect(outcomes[0]).toMatchObject({
       additionalMaterials: ['20x20x20 Box', 'Cling Wrap'],
-      addOnItems: [{ name: '20x20x20 Box', price: 130 }, { name: 'Cling Wrap', price: 400 }], addOnTotal: 530,
+      addOnItems: [
+        { name: '20x20x20 Box', price: 130, quantity: 2 },
+        { name: 'Cling Wrap', price: 400, quantity: 1 },
+      ],
+      addOnTotal: 660,
     });
+  });
+
+  it('lets Customer Service reduce a saved add-on quantity', async () => {
+    const service = setup();
+    await service.submitFromTeam(BOOKING, form({
+      addOns: ['20x20x20 Box', '20x20x20 Box', '20x20x20 Box'],
+    }), DRIVER);
+
+    await service.upsert(BOOKING, {
+      status: 'Completed',
+      arrivalTime: '14:30',
+      additionalMaterials: ['20x20x20 Box'],
+    }, CS);
+
+    expect(outcomes[0]).toMatchObject({
+      addOnItems: [{ name: '20x20x20 Box', price: 130, quantity: 1 }],
+      addOnTotal: 130,
+    });
+  });
+
+  it('limits Customer Service add-ons to 50 total units', async () => {
+    const service = setup();
+    await expect(service.upsert(BOOKING, {
+      status: 'Completed',
+      arrivalTime: '14:30',
+      additionalMaterials: Array(51).fill('20x20x20 Box'),
+    }, CS)).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('keeps the saved price of an add-on after the catalog price changes, and does not read the catalog for it', async () => {
