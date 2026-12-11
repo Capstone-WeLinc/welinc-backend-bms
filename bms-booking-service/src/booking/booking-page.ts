@@ -58,7 +58,8 @@ export function bookingPageQuery(raw: Record<string, string | undefined>): Booki
 export async function bookingPage(prisma: PrismaService, query: BookingPageQuery) {
   const term = query.search.toLowerCase();
   const filters = Prisma.sql`
-    WHERE (position(${term} in lower(coalesce(booking_no, ''))) > 0 OR position(${term} in lower(client)) > 0)
+    WHERE archived_at IS NULL
+      AND (position(${term} in lower(coalesce(booking_no, ''))) > 0 OR position(${term} in lower(client)) > 0)
     ${query.status === 'All' ? Prisma.empty : Prisma.sql`AND status IN (${Prisma.join(RAW_STATUSES[query.status])})`}
     ${query.dateFrom || query.dateTo ? Prisma.sql`AND date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'` : Prisma.empty}
     ${query.dateFrom ? Prisma.sql`AND left(date, 10) >= ${query.dateFrom}` : Prisma.empty}
@@ -66,7 +67,7 @@ export async function bookingPage(prisma: PrismaService, query: BookingPageQuery
 
   const [[{ total }], byStatus] = await Promise.all([
     prisma.$queryRaw<Array<{ total: number }>>`SELECT count(*)::int AS total FROM bookings ${filters}`,
-    prisma.booking.groupBy({ by: ['status'], _count: { _all: true } }),
+    prisma.booking.groupBy({ by: ['status'], where: { archivedAt: null }, _count: { _all: true } }),
   ]);
   const size = query.pageSize === 'all' ? Math.max(1, total) : query.pageSize;
   const totalPages = Math.max(1, Math.ceil(total / size));

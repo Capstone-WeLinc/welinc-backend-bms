@@ -19,12 +19,13 @@ import { TripOdometerVmmsOutboxService } from './integrations/vmms/trip-odometer
 import { VmmsFlowEClient } from './integrations/vmms/utilization-vmms.client';
 import { UtilizationVmmsOutboxService } from './integrations/vmms/utilization-vmms-outbox.service';
 import { UtilizationVmmsController } from './integrations/vmms/utilization-vmms.controller';
+import { BookingArchiveOutbox } from './booking-archive-outbox';
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }), BmsAuthModule],
   controllers: [HealthController, CollectionsController, WorkController, AuditController, InternalCompletionController,
     UtilizationVmmsController],
-  providers: [PrismaService, NotificationOutbox, CompletionAuthGuard, BookingClient, DispatchClient,
+  providers: [PrismaService, NotificationOutbox, BookingArchiveOutbox, CompletionAuthGuard, BookingClient, DispatchClient,
     VmmsFlowDClient, TripOdometerVmmsOutboxService, VmmsFlowEClient, UtilizationVmmsOutboxService,
     CollectionsService, WorkService, AuditProvider],
 })

@@ -47,6 +47,9 @@ model Booking {
   operationalHold           Boolean  @default(false) @map("operational_hold")
   assignmentReference       String?  @map("assignment_reference") @db.Uuid
   paymentHold               Boolean  @default(false) @map("payment_hold")
+  archivedAt                DateTime? @map("archived_at") @db.Timestamptz(6)
+  archiveBusinessDate       String?  @map("archive_business_date") @db.VarChar(10)
+  archivedBy                String?  @map("archived_by") @db.VarChar(50)
   createdAt                 DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt                 DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
   welincLink                WelincBookingLink?
@@ -57,6 +60,7 @@ model Booking {
   // The dashboards count by service date and status (spec bms/0033)
   @@index([date])
   @@index([status, date])
+  @@index([archivedAt, date])
   // The analytics projection asks for bookings changed since its last run (spec bms/0037)
   @@index([updatedAt])
   @@map("bookings")

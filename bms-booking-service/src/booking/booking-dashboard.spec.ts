@@ -46,7 +46,7 @@ describe('booking dashboard', () => {
     return { client, calls };
   }
 
-  it('counts in the database, leaving out cancelled bookings, with Manila\'s today', async () => {
+  it('counts active bookings in the database, leaving out cancelled and archived rows, with Manila\'s today', async () => {
     const { client, calls } = prisma();
     // 2026-11-30 17:30 UTC is 2026-12-01 01:30 in Manila
     const answer = await bookingDashboard(client as never, new Date('2026-11-30T17:30:00Z'));
@@ -62,19 +62,19 @@ describe('booking dashboard', () => {
       week: { from: '2026-11-30', to: '2026-12-06', counts: [{ date: '2026-11-30', count: 2 }, { date: '2026-12-02', count: 9 }] },
     });
     // spec bms/0046: all statuses of the period, grouped in the database
-    expect(calls.groupBy[1]).toEqual({ by: ['status'], where: { date: { gte: '2026-01-01', lt: '2027-01-01' } }, _count: { _all: true } });
+    expect(calls.groupBy[1]).toEqual({ by: ['status'], where: { archivedAt: null, date: { gte: '2026-01-01', lt: '2027-01-01' } }, _count: { _all: true } });
     // Spec bms/0046: the weekly graph groups active bookings by service date.
-    expect(calls.groupBy[2]).toEqual({ by: ['date'], where: { status: { not: 'Cancelled' }, date: { gte: '2026-11-30', lt: '2026-12-07' } }, _count: { _all: true } });
-    const active = { status: { not: 'Cancelled' } };
+    expect(calls.groupBy[2]).toEqual({ by: ['date'], where: { status: { not: 'Cancelled' }, archivedAt: null, date: { gte: '2026-11-30', lt: '2026-12-07' } }, _count: { _all: true } });
+    const active = { status: { not: 'Cancelled' }, archivedAt: null };
     expect(calls.groupBy[0]).toEqual({ by: ['date'], where: { ...active, date: { gte: '2026-01-01', lte: '2026-12-31' } }, _count: { _all: true } });
     expect(calls.findMany).toEqual(expect.arrayContaining([
       { where: { ...active, date: '2026-12-01' }, select: { date: true, status: true, preferredTime: true } },
       { where: active, orderBy: { createdAt: 'desc' }, take: 5 },
     ]));
     expect(calls.count).toEqual(expect.arrayContaining([
-      { where: { createdAt: { gte: new Date('2026-11-30T16:00:00Z'), lt: new Date('2026-12-01T16:00:00Z') } } },
+      { where: { archivedAt: null, createdAt: { gte: new Date('2026-11-30T16:00:00Z'), lt: new Date('2026-12-01T16:00:00Z') } } },
       { where: { ...active, date: { gt: '2026-12-01', lte: '2026-12-08' } } },
-      { where: { status: { in: ['For Plotting', 'Discrepancy', 'For Correction'] }, date: { lt: '2026-12-01' } } },
+      { where: { archivedAt: null, status: { in: ['For Plotting', 'Discrepancy', 'For Correction'] }, date: { lt: '2026-12-01' } } },
     ]));
     // Nothing reads the whole table
     for (const args of [...calls.findMany, ...calls.count] as Array<{ where?: Record<string, unknown>; take?: number }>) {

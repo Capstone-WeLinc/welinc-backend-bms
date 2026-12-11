@@ -73,6 +73,13 @@ export class InternalBookingController {
     return this.bookings.summaries(body?.ids);
   }
 
+  /** Spec bms/0080: the completion service's end-of-day job archives finalized completed bookings. */
+  @Post('archive')
+  archiveCompleted(@Body() body: { bookings?: unknown }, @Headers('x-bms-service-key') key: string) {
+    authenticate(key);
+    return this.bookings.archiveCompleted(body?.bookings);
+  }
+
   /** Spec bms/0039: the protective materials catalog (active items), for pricing post-service add-ons. Before `:id`. */
   @Get('protective-materials')
   protectiveMaterials(@Headers('x-bms-service-key') key: string) {
