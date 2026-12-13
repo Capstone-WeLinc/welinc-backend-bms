@@ -42,6 +42,14 @@ describe('Approvals history', () => {
     expect((await service.list({ status: 'history', type: 'collection' })).items).toEqual([]);
   });
 
+  it('filters refunded refunds on their own; Approved still includes them', async () => {
+    const service = setup();
+    const done = { ...rejectedRefund, id: 'done', status: 'Refunded' };
+    (service as unknown as { allHistory: () => Promise<unknown[]> }).allHistory = async () => [done, rejectedRefund];
+    expect((await service.list({ status: 'history', decision: 'refunded' })).items.map((i) => i.id)).toEqual(['done']);
+    expect((await service.list({ status: 'history', decision: 'approved' })).items.map((i) => i.id)).toEqual(['done']);
+  });
+
   it('filters by type and by the date it was decided', async () => {
     const service = setup();
     expect((await service.list({ status: 'history', type: 'refund' })).items.map((i) => i.id)).toEqual(['ref']);

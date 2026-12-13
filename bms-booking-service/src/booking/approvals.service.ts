@@ -383,7 +383,7 @@ export class ApprovalsService implements OnModuleInit, OnModuleDestroy {
     const filtered = all.filter((item) => (type === 'all' || item.type === type)
       && (!subtype || item.subtype === subtype)
       && (!search || `${item.bookingNo} ${item.client} ${item.summary}`.toLowerCase().includes(search))
-      && (!decision || decisionOf(item.status) === decision)
+      && (!decision || (decision === 'refunded' ? item.status.toLowerCase() === 'refunded' : decisionOf(item.status) === decision))
       && (!from || manilaDay(item.decidedAt ?? item.submittedAt) >= from)
       && (!to || manilaDay(item.decidedAt ?? item.submittedAt) <= to)
       && (!overdueOnly || Date.now() - new Date(item.submittedAt).getTime() > 24 * 60 * 60 * 1000));
