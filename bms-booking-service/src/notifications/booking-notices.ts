@@ -15,13 +15,17 @@ const afterDate = (payload: unknown) => {
   return typeof date === 'string' ? date : null;
 };
 
-/** A new booking: Operations schedules it; Admin also hears about ones that came from the WeLinc site. */
+/** A new booking: Operations schedules it; Admin and CS also hear about ones that came from the WeLinc site. */
 export function newBookingNotices(booking: BookingFacts, actorId: string | null, fromWelinc: boolean): NotificationInput[] {
   return [
     ...(fromWelinc ? [{
       dedupeKey: `booking.received:${booking.id}`, role: 'ADMIN' as const, actorId,
       kind: 'booking.received', title: 'New booking received from WeLinc', message: label(booking),
       href: '/admin/booking', bookingUuid: booking.id,
+    }, {
+      dedupeKey: `booking.received:${booking.id}:cs`, role: 'CUSTOMER_SUPPORT' as const, actorId,
+      kind: 'booking.received', title: 'New booking received from WeLinc', message: label(booking),
+      href: '/cs/bookings', bookingUuid: booking.id,
     }] : []),
     {
       dedupeKey: `booking.needs_assignment:${booking.id}:v${booking.version}`, role: 'OPERATIONS', actorId,
@@ -57,7 +61,7 @@ export function changeSubmittedNotices(request: ChangeFacts & { requestedAt: Dat
   return [{
     dedupeKey: `approval.submitted:booking:${request.id}:${request.requestedAt.getTime()}`, role: 'ADMIN',
     actorId: request.requestedBy, kind: 'approval.submitted', title: `${changeName(request.type)} needs review`,
-    message: `${label(booking)}${detail}`, href: '/admin/approvals?type=booking', bookingUuid: booking.id,
+    message: `${label(booking)}${detail}`, href: `/admin/approvals?type=booking&id=${request.id}`, bookingUuid: booking.id,
   }];
 }
 
@@ -72,7 +76,7 @@ export function changeDecidedNotices(
     userId: request.requestedBy, actorId: request.decidedBy, kind: 'approval.decided',
     title: `Your ${changeName(request.type).toLowerCase()} request was ${approved ? 'approved' : 'rejected'}`,
     message: `${label(booking)}${!approved && request.decisionReason ? ` — ${request.decisionReason}` : ''}`,
-    href: '/cs/my-submissions', bookingUuid: booking.id,
+    href: `/cs/my-submissions?id=${request.id}`, bookingUuid: booking.id,
   }];
 }
 

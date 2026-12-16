@@ -32,7 +32,7 @@ export function refundSubmittedNotices(row: RefundRow): NotificationInput[] {
     dedupeKey: `approval.submitted:refund:${row.id}:${row.requestedAt.getTime()}`, role: 'ADMIN', actorId: row.requestedBy,
     kind: 'approval.submitted', title: 'Refund needs review',
     message: `${row.bookingNo} · ${row.clientName} — ${peso(row.amount)}: ${row.reason}`,
-    href: '/admin/approvals?type=refund', bookingUuid: row.bookingUuid,
+    href: `/admin/approvals?type=refund&id=${row.id}`, bookingUuid: row.bookingUuid,
   }];
 }
 
@@ -57,7 +57,7 @@ export function refundDecidedNotices(row: RefundRow): NotificationInput[] {
     actorId: row.decidedBy, kind: 'approval.decided',
     title: `Your refund request was ${approved ? 'approved' : 'rejected'}`,
     message: `${row.bookingNo} · ${row.clientName} — ${peso(row.amount)}${!approved && row.decisionReason ? `: ${row.decisionReason}` : ''}`,
-    href: '/cs/my-submissions', bookingUuid: row.bookingUuid,
+    href: `/cs/my-submissions?id=${row.id}`, bookingUuid: row.bookingUuid,
   }];
 }
 

@@ -122,7 +122,7 @@ describe('Booking notices', () => {
     expect(newBookingNotices(BOOKING, ME, false).map((item) => item.role)).toEqual(['OPERATIONS']);
     const welinc = newBookingNotices(BOOKING, null, true);
     expect(welinc.map((item) => [item.role, item.title])).toEqual([
-      ['ADMIN', 'New booking received from WeLinc'], ['OPERATIONS', 'Booking needs team assignment'],
+      ['ADMIN', 'New booking received from WeLinc'], ['CUSTOMER_SUPPORT', 'New booking received from WeLinc'], ['OPERATIONS', 'Booking needs team assignment'],
     ]);
     expect(toRows(welinc)[0]).toEqual(expect.objectContaining({ recipientRole: 'ADMIN', recipientUserId: null, bookingUuid: BOOKING.id }));
   });
@@ -132,7 +132,7 @@ describe('Booking notices', () => {
       id: 'r1', type: 'reschedule', reason: null, requestedBy: OTHER, payloadAfter: {}, status: 'Rejected',
       decidedBy: ME, decidedAt: new Date(), decisionReason: 'No trucks that day',
     }, BOOKING);
-    expect(notice).toEqual(expect.objectContaining({ userId: OTHER, actorId: ME, title: 'Your reschedule request was rejected', href: '/cs/my-submissions' }));
+    expect(notice).toEqual(expect.objectContaining({ userId: OTHER, actorId: ME, title: 'Your reschedule request was rejected', href: expect.stringMatching(/^\/cs\/my-submissions\?id=.+/) }));
     expect(notice.message).toContain('No trucks that day');
   });
 });
