@@ -175,10 +175,10 @@ describe('Refunds', () => {
       await t.service.decideApproval('refund', req.id, ADMIN, 'reject', 'No proof');
       const [submitted, decided] = t.prisma.notificationOutbox.rows.map((row: Row) => row.payload);
       expect(submitted).toEqual(expect.objectContaining({
-        role: 'ADMIN', actorId: CS, kind: 'approval.submitted', title: 'Refund needs review', href: '/admin/approvals?type=refund',
+        role: 'ADMIN', actorId: CS, kind: 'approval.submitted', title: 'Refund needs review', href: expect.stringMatching(/^\/admin\/approvals\?type=refund&id=.+/),
       }));
       expect(decided).toEqual(expect.objectContaining({
-        userId: CS, actorId: ADMIN, kind: 'approval.decided', title: 'Your refund request was rejected', href: '/cs/my-submissions',
+        userId: CS, actorId: ADMIN, kind: 'approval.decided', title: 'Your refund request was rejected', href: expect.stringMatching(/^\/cs\/my-submissions\?id=.+/),
       }));
       expect(decided.message).toContain('No proof');
     });

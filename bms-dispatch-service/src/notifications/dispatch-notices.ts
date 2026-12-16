@@ -108,7 +108,7 @@ export function leaveFiledNotices(row: LeaveRow): NotificationInput[] {
   return [{
     dedupeKey: `approval.submitted:crew:${row.id}`, role: 'ADMIN', actorId: row.requestedBy,
     kind: 'approval.submitted', title: row.kind === 'EMERGENCY' ? 'Emergency leave needs review' : 'Leave request needs review',
-    message: `${who} — ${dateRange(row.startDate, row.endDate)}: ${row.reason}`, href: '/admin/approvals?type=crew',
+    message: `${who} — ${dateRange(row.startDate, row.endDate)}: ${row.reason}`, href: `/admin/approvals?type=crew&id=${row.id}`,
   }];
 }
 

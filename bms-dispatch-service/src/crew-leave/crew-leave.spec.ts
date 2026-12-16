@@ -331,7 +331,7 @@ describe('Crew leave', () => {
       const s = setup();
       const filed = await s.fileSelf(leave(), DRIVER_USER);
       expect(queued()).toEqual([expect.objectContaining({
-        role: 'ADMIN', kind: 'approval.submitted', title: 'Leave request needs review', actorId: DRIVER_USER, href: '/admin/approvals?type=crew',
+        role: 'ADMIN', kind: 'approval.submitted', title: 'Leave request needs review', actorId: DRIVER_USER, href: expect.stringMatching(/^\/admin\/approvals\?type=crew&id=.+/),
       })]);
       await s.decide(filed.id, ADMIN, 'reject', 'Short on drivers');
       expect(queued()[1]).toEqual(expect.objectContaining({
