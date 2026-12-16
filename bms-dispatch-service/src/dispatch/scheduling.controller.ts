@@ -48,4 +48,11 @@ export class SchedulingController {
   assign(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request & { user?: { sub?: string } }) {
     return this.dispatch.assign(id, body, request.user?.sub ?? '');
   }
+
+  /** Spec bms/0056 amendment: swap only the truck of a booking flagged Needs Reschedule. Operations only. */
+  @Put(':id/replace-vehicle')
+  @BmsRoles('OPERATIONS')
+  replaceVehicle(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() request: Request & { user?: { sub?: string } }) {
+    return this.dispatch.replaceFlaggedVehicle(id, body, request.user?.sub ?? '');
+  }
 }

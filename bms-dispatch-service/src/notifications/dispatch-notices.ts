@@ -36,6 +36,8 @@ export async function crewAccounts(db: Db, driverId: string | null, helperIds: s
 export function assignedNotices(input: {
   booking: Trip; jobOrderNo: string; dispatchTime: string | null; commandId: string; actorId: string | null;
   crew: CrewMember[]; previous: CrewMember[] | null; scheduleChanged: boolean;
+  /** Set when the trip's truck changed; people who stay on the trip are told. */
+  truckChange?: { from: string; to: string };
 }): NotificationInput[] {
   const { booking, commandId, actorId } = input;
   const when = `${booking.date}${input.dispatchTime ? `, dispatch at ${input.dispatchTime}` : ''}`;
@@ -63,12 +65,25 @@ export function assignedNotices(input: {
       kind: 'crew.rescheduled', title: 'Your trip has a new schedule',
       message: `${booking.bookingNo} — ${when}`, bookingUuid: booking.bookingUuid,
     })),
+    ...(input.truckChange ? truckReplacedNotices({ booking, ...input.truckChange, changeKey: commandId, actorId, crew: kept }) : []),
     ...removed.map((member) => ({
       dedupeKey: `crew.unassigned:${booking.bookingUuid}:${commandId}:${member.userId}`, userId: member.userId, actorId,
       kind: 'crew.unassigned', title: 'Your trip was reassigned',
       message: `${trip(booking)} — ${booking.date}. Another team now has it.`, bookingUuid: booking.bookingUuid,
     })),
   ];
+}
+
+/** Spec bms/0056: the crew of a trip hear that its truck was replaced. */
+export function truckReplacedNotices(input: {
+  booking: Trip; from: string; to: string; changeKey: string; actorId: string | null; crew: CrewMember[];
+}): NotificationInput[] {
+  const { booking, from, to } = input;
+  return input.crew.map((member) => ({
+    dedupeKey: `crew.truck_replaced:${booking.bookingUuid}:${input.changeKey}:${member.userId}`, userId: member.userId, actorId: input.actorId,
+    kind: 'crew.truck_replaced', title: 'Your truck was replaced',
+    message: `${trip(booking)} — ${booking.date}. Truck ${from} was replaced by ${to}.`, bookingUuid: booking.bookingUuid,
+  }));
 }
 
 // Distributing a job order sends the team no notice: it is a web status for the office (spec bms/0023).

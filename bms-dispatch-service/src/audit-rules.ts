@@ -23,6 +23,7 @@ export const AUDIT_RULES: AuditRule[] = [
       return withRef(plate ? `Assigned truck ${plate} and team` : 'Assigned truck and team', bookingRef(ctx));
     },
   },
+  { method: 'PUT', pattern: new RegExp(`^/scheduling/${ID}/replace-vehicle$`), label: (ctx) => withRef('Replaced the truck of a booking that needed rescheduling', bookingRef(ctx)) },
   { method: 'POST', pattern: new RegExp(`^/dispatch/assignments/${ID}/retry$`), label: (ctx) => withRef('Retried truck assignment', bookingRef(ctx)) },
   { method: 'POST', pattern: new RegExp(`^/dispatch/assignments/${ID}/release$`), label: (ctx) => withRef('Released assignment for review', bookingRef(ctx)) },
   { method: 'POST', pattern: /^\/job-order$/, label: (ctx) => withRef('Created job order', bookingRef(ctx)) },

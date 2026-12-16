@@ -7,9 +7,22 @@ import { FleetService } from '../fleet/fleet.service';
 import { checkBookingTiming, worstTiming, type TimedBooking, type TimingResult } from './assignment-timing';
 import { assertNoMaintenance, lockTruck } from '../integrations/vmms/maintenance-block';
 import { queueNotifications } from '../notifications/notification-outbox';
-import { assignedNotices, crewAccounts } from '../notifications/dispatch-notices';
+import { assignedNotices, crewAccounts, truckReplacedNotices } from '../notifications/dispatch-notices';
 
 const TRAVEL_CACHE_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Spec bms/0056: a truck with no booked type stored only has its VMMS size category. These are the
+ * booked types each category can carry (the spec bms/0030 rule). Heavy Duty has none.
+ */
+const CATEGORY_TRUCK_TYPES: Record<string, string[]> = {
+  'medium duty': ['6w 14ft. with lifter'],
+  'light duty': ['10ft. closed van', '4w l300 fb van'],
+};
+const normalType = (value?: string | null) => String(value ?? '').trim().toLowerCase();
+function carriesType(truckType: string, wanted: string) {
+  return Boolean(wanted) && (truckType === wanted || (CATEGORY_TRUCK_TYPES[truckType]?.includes(wanted) ?? false));
+}
 
 function requireUuid(value: string) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
@@ -458,6 +471,80 @@ export class DispatchService {
     };
   }
 
+  /**
+   * Spec bms/0056 amendment: Operations swaps only the truck of a booking flagged Needs Reschedule
+   * because its truck became unavailable. The date, driver, helpers, time and garage stay as they are;
+   * the flag clears and the booking is Assigned again. Nothing is chosen automatically.
+   */
+  async replaceFlaggedVehicle(id: string, input: Record<string, unknown>, actor?: string) {
+    requireUuid(id);
+    const vehicleId = typeof input.vehicleId === 'string' ? input.vehicleId : '';
+    requireUuid(vehicleId);
+    const booking = await this.bookings.get(id) as BookingRecord & { selectedTruck?: { name?: string; truckTypeId?: string } | null };
+    if (booking.status !== 'Needs Reschedule') {
+      throw new ConflictException('Only a booking that needs rescheduling can have its truck replaced here');
+    }
+    if (booking.rescheduleApprovalRequired) {
+      throw new ConflictException('This booking needs a new date approved by Admin; its truck cannot be replaced');
+    }
+    if (booking.paymentHold) throw new ConflictException('Booking payment prevents reassignment');
+    if (String(booking.date ?? '').slice(0, 10) < manilaToday()) {
+      throw new ConflictException('The service date has passed. Customer Service needs to reschedule this booking.');
+    }
+    if ((await this.bookings.pendingChange(id)).pending) throw new ConflictException('This booking has a pending reschedule or cancellation request');
+    const assignment = await this.prisma.dispatchAssignment.findUnique({ where: { bookingUuid: id } });
+    if (!assignment || assignment.state !== 'CONFIRMED' || !assignment.vehicleId || !assignment.driverId) {
+      throw new ConflictException('This booking has no confirmed truck assignment to replace');
+    }
+    if (assignment.vehicleId === vehicleId) throw new ConflictException('Choose a different truck');
+
+    // Same type as the customer's original choice (or, with none recorded, as the truck being replaced).
+    const fleet = await this.fleet.vehicles();
+    const next = fleet.find((item) => item.id === vehicleId);
+    const previous = fleet.find((item) => item.id === assignment.vehicleId);
+    const typeOf = (item?: { truckTypeId?: string | null; type?: string | null }) => normalType(item?.truckTypeId || item?.type);
+    const wanted = normalType(booking.selectedTruck?.truckTypeId || booking.selectedTruck?.name) || typeOf(previous);
+    if (!next || !carriesType(typeOf(next), wanted)) {
+      throw new ConflictException('The replacement must be the same truck type the customer chose');
+    }
+    // AVAILABLE in VMMS (not under repair or maintenance), crew still valid, and free on the date.
+    await this.fleet.checkAssignment(vehicleId, assignment.driverId, assignment.helperIds, String(booking.date ?? ''));
+    const held = await this.prisma.dispatchAssignment.findFirst({ where: {
+      bookingUuid: { not: id }, serviceDate: booking.date, vehicleId, state: { in: ['PENDING', 'CONFIRMED', 'RELEASING'] },
+    } });
+    if (held) throw new ConflictException('That truck is already booked on this date');
+
+    const oldVehicleId = assignment.vehicleId;
+    const plate = next.plateNumber ?? 'Subcon';
+    await this.takeTruck(vehicleId, booking.date, async (tx) => {
+      await tx.dispatchAssignment.update({ where: { id: assignment.id }, data: { vehicleId, updatedAt: new Date() } });
+      await tx.dispatchJobOrder.updateMany({ where: { bookingUuid: id }, data: { truck: plate, updatedAt: new Date() } });
+      // The old truck's Flow A record would flag the booking again before the next fleet check clears it.
+      await tx.vmmsWorkImpact.deleteMany({ where: { bookingUuid: id } });
+    });
+    try {
+      await this.bookings.command(id, {
+        commandId: randomUUID(), kind: 'ReassignVehicle', expectedVersion: booking.version, reference: assignment.id, actor,
+      });
+    } catch (error) {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.dispatchAssignment.update({ where: { id: assignment.id }, data: { vehicleId: oldVehicleId, updatedAt: new Date() } });
+        await tx.dispatchJobOrder.updateMany({ where: { bookingUuid: id }, data: { truck: previous?.plateNumber ?? plate, updatedAt: new Date() } });
+      });
+      throw error;
+    }
+    // Flow A held the Job Order as Pending; with a working truck it goes back to the crew, who are told.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.dispatchJobOrder.updateMany({ where: { bookingUuid: id }, data: { status: 'Distributed', updatedAt: new Date() } });
+      const crew = await crewAccounts(tx, assignment.driverId, assignment.helperIds);
+      await queueNotifications(tx, truckReplacedNotices({
+        booking: { bookingUuid: id, bookingNo: booking.bookingNo, client: booking.client, date: booking.date },
+        from: previous?.plateNumber ?? 'previously assigned', to: plate, changeKey: `${booking.version}:${vehicleId}`, actorId: actor || null, crew,
+      }));
+    });
+    return this.schedule(id);
+  }
+
   private async confirmAssignment(id: string, input: Record<string, unknown>, actor?: string) {
     requireUuid(id);
     const { dispatchTime, garage, deliveryType, vehicleId, driverId, helperIds } = assignmentFields(input);
@@ -487,6 +574,7 @@ export class DispatchService {
     let assignment = await this.prisma.dispatchAssignment.findUnique({ where: { bookingUuid: id } });
     // The team before this assignment, to tell each person what changed for them (spec bms/0023): the
     // confirmed team being replaced, or the team a reschedule released. Read before the row is updated.
+    const previousTruckId = assignment?.state === 'CONFIRMED' ? assignment.vehicleId : null;
     const previousCrew = assignment?.state === 'CONFIRMED'
       ? { driverId: assignment.driverId, helperIds: assignment.helperIds, serviceDate: assignment.serviceDate, dispatchTime: assignment.dispatchTime }
       : assignment && (assignment.releasedDriverId || assignment.releasedHelperIds.length)
@@ -594,6 +682,9 @@ export class DispatchService {
           booking: { bookingUuid: id, bookingNo: booking.bookingNo, client: booking.client, date: booking.date },
           jobOrderNo: order.jobOrderNo, dispatchTime: current.dispatchTime, commandId: current.confirmCommandId ?? current.id,
           actorId: actor ?? null, crew, previous,
+          truckChange: previousTruckId && vehicleId && previousTruckId !== vehicleId
+            ? { from: fleetVehicles.find((item) => item.id === previousTruckId)?.plateNumber ?? 'previously assigned', to: jobOrderTruck }
+            : undefined,
           scheduleChanged: !!previousCrew && (previousCrew.serviceDate !== booking.date || previousCrew.dispatchTime !== current.dispatchTime),
         }));
       }
