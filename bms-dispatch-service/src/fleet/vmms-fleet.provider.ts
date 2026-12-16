@@ -49,6 +49,10 @@ export type FleetVehicle = {
   updatedAt: string;
   /** Date only (YYYY-MM-DD), set while under maintenance when VMMS knows it (spec bms/0077). */
   expectedBackAt?: string | null;
+  /** The active maintenance work order, from VMMS (spec _root/0020). */
+  statusReason?: string | null;
+  statusSince?: string | null;
+  statusRemarks?: string | null;
 };
 // Kept here too for older imports; it lives with the crew roster now.
 export { permanentCrew } from "./crew-roster";
@@ -65,6 +69,7 @@ const vehicleUnavailable = (message: string) =>
 @Injectable()
 export class VmmsFleetProvider implements FleetProvider {
   private readonly tokens: ServiceTokenClient;
+  private readonly scheduleTokens: ServiceTokenClient;
   private readonly root: string;
   private readonly cache = new Map<string, { until: number; value: unknown }>();
   // The last answer VMMS gave for each cached list, kept for when VMMS can't be reached (spec
@@ -86,6 +91,13 @@ export class VmmsFleetProvider implements FleetProvider {
       signer,
       audience: "VMMS",
       scope: "fleet.read",
+    });
+    // Flow B's schedule feed has its own scope; VMMS refuses fleet.read on it.
+    this.scheduleTokens = new ServiceTokenClient({
+      tokenUrl: `${verify.internalUrl}/auth/token`,
+      signer,
+      audience: "VMMS",
+      scope: "maintenance.schedule.read",
     });
   }
   async close() {}
@@ -156,6 +168,8 @@ export class VmmsFleetProvider implements FleetProvider {
     const garageNames = new Map(garages.map((g) => [g.id, g.name]));
     return answer.vehicles.map((v) => {
       const p = byId.get(v.id);
+      // Under maintenance VMMS describes the work; BMS's own note is only the fallback (spec _root/0020).
+      const work = v.status === "UNDER_MAINTENANCE" ? v : undefined;
       return {
         id: v.id,
         plateNumber: v.plateNumber,
@@ -170,11 +184,14 @@ export class VmmsFleetProvider implements FleetProvider {
         garage: v.garageId ? (garageNames.get(v.garageId) ?? null) : null,
         requiredHelpers: p?.requiredHelpers ?? 0,
         driverId: p?.driverId ?? null,
-        statusReason: p?.statusReason ?? null,
-        statusSince: p?.statusSince ?? null,
+        statusReason: work?.statusReason ?? p?.statusReason ?? null,
+        // VMMS sends a timestamp; the page shows the day in the Philippines.
+        statusSince: work?.statusSince
+          ? new Date(work.statusSince).toLocaleDateString("en-CA", { timeZone: "Asia/Manila" })
+          : (p?.statusSince ?? null),
         // Maintenance dates are VMMS's; repair dates are VRMS's, kept in the profile (spec bms/0077).
         expectedBackAt: v.status === "UNDER_MAINTENANCE" ? (v.expectedBackAt ?? null) : (p?.expectedBackAt ?? null),
-        statusRemarks: p?.statusRemarks ?? null,
+        statusRemarks: work?.statusRemarks ?? p?.statusRemarks ?? null,
       };
     });
   }
@@ -184,7 +201,7 @@ export class VmmsFleetProvider implements FleetProvider {
     let cursor: string | null = null;
     do {
       const query: string = cursor ? `?limit=100&cursor=${encodeURIComponent(cursor)}` : "?limit=100";
-      const page: { items?: unknown; nextCursor?: unknown } = await this.ask(SCHEDULES_PATH + query);
+      const page: { items?: unknown; nextCursor?: unknown } = await this.ask(SCHEDULES_PATH + query, false, this.scheduleTokens);
       if (!Array.isArray(page?.items)) throw unavailable();
       items.push(...page.items);
       const next = typeof page.nextCursor === "string" ? page.nextCursor : null;

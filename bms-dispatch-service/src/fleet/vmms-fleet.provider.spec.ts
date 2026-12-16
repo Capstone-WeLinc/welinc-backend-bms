@@ -69,6 +69,16 @@ describe("VMMS fleet consumer", () => {
     ), { status: 200 }));
     await expect(fleet.vehicles()).resolves.toMatchObject([{ expectedBackAt: "2026-12-20" }]);
   });
+  it("takes a maintenance truck's reason, start day and remarks from VMMS (spec _root/0020)", async () => {
+    fetchMock.mockImplementation(async (input) => new Response(JSON.stringify(
+      String(input).endsWith("/garages")
+        ? { garages: [] }
+        : { vehicles: [{ ...vehicle, status: "UNDER_MAINTENANCE", statusReason: "Oil Change", statusSince: "2026-12-08T17:00:00.000Z", statusRemarks: "Waiting for filter" }] },
+    ), { status: 200 }));
+    await expect(fleet.vehicles()).resolves.toMatchObject([
+      { statusReason: "Oil Change", statusSince: "2026-12-09", statusRemarks: "Waiting for filter" },
+    ]);
+  });
   it("bypasses the list cache and refuses a newly unavailable vehicle", async () => {
     await fleet.vehicles();
     fetchMock.mockResolvedValueOnce(
@@ -258,15 +268,17 @@ describe("VMMS fleet consumer", () => {
       }
     },
   );
-  it("reads the maintenance schedule feed with the fleet.read scope (spec bms/0072)", async () => {
+  it("reads the maintenance schedule feed with the maintenance.schedule.read scope (spec bms/0072)", async () => {
     const tokenRequests: string[] = [];
     const paths: string[] = [];
-    (fleet as any).tokens = new ServiceTokenClient({
-      tokenUrl: "http://auth/auth/token",
-      signer: { clientId: "bms", sign: async () => "test-assertion" } as any,
-      audience: "VMMS",
-      scope: "fleet.read",
-    });
+    // Built by the real constructor, so the scope under test is the one BMS actually asks for.
+    const feed = new VmmsFleetProvider(
+      {} as any,
+      {} as any,
+      { getOrThrow: () => "http://vmms" } as any,
+      { internalUrl: "http://auth" } as any,
+      { clientId: "bms", sign: async () => "test-assertion" } as any,
+    );
     fetchMock.mockImplementation(async (input, init) => {
       if (String(input) === "http://auth/auth/token") {
         tokenRequests.push(String(init?.body));
@@ -275,9 +287,9 @@ describe("VMMS fleet consumer", () => {
       paths.push(String(input));
       return new Response(JSON.stringify({ items: [{ scheduleId: "s1" }], nextCursor: null }), { status: 200 });
     });
-    await expect(fleet.maintenanceSchedules()).resolves.toEqual([{ scheduleId: "s1" }]);
+    await expect(feed.maintenanceSchedules()).resolves.toEqual([{ scheduleId: "s1" }]);
     expect(paths[0]).toContain("/vmms/integrations/bms/maintenance-schedules");
-    expect(tokenRequests[0]).toContain("scope=fleet.read");
-    expect(tokenRequests[0]).not.toContain("maintenance.schedule.read");
+    expect(tokenRequests[0]).toContain("scope=maintenance.schedule.read");
+    expect(tokenRequests[0]).not.toContain("fleet.read");
   });
 });
