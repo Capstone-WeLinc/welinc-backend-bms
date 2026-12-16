@@ -518,10 +518,10 @@ export class BookingService {
     const kind = input.kind;
     const reference = input.reference;
     if (typeof commandId !== 'string' || !uuid(commandId) || !Number.isInteger(expectedVersion) ||
-      typeof kind !== 'string' || !['ConfirmAssignment', 'ReleaseAssignment', 'ConfirmWorkCompletion', 'SetPaymentHold'].includes(kind)) {
+      typeof kind !== 'string' || !['ConfirmAssignment', 'ReleaseAssignment', 'ReassignVehicle', 'ConfirmWorkCompletion', 'SetPaymentHold'].includes(kind)) {
       throw new BadRequestException('Invalid internal booking command');
     }
-    if (['ConfirmAssignment', 'ReleaseAssignment'].includes(kind) && (typeof reference !== 'string' || !uuid(reference))) {
+    if (['ConfirmAssignment', 'ReleaseAssignment', 'ReassignVehicle'].includes(kind) && (typeof reference !== 'string' || !uuid(reference))) {
       throw new BadRequestException('Assignment reference is required');
     }
     if (kind === 'SetPaymentHold' && typeof input.paymentHold !== 'boolean') {
@@ -552,6 +552,19 @@ export class BookingService {
             throw new ConflictException('This booking has a pending reschedule or cancellation request');
           }
           data = { status: 'Assigned', operationalHold: true, assignmentReference: reference as string, version: { increment: 1 } };
+          break;
+        case 'ReassignVehicle':
+          // Spec bms/0056 amendment: a truck swap on a flagged booking; the date and crew are unchanged.
+          if (booking.status !== 'Needs Reschedule' || booking.rescheduleApprovalRequired || booking.paymentHold || booking.assignmentReference !== reference) {
+            throw new ConflictException('Booking is not waiting for a replacement truck');
+          }
+          if (await tx.bookingChangeRequest.findFirst({ where: { bookingUuid: id, status: 'Pending' }, select: { id: true } })) {
+            throw new ConflictException('This booking has a pending reschedule or cancellation request');
+          }
+          data = { status: 'Assigned', operationalHold: true, version: { increment: 1 } };
+          if (typeof input.actor === 'string' && uuid(input.actor)) {
+            await tx.approvalAuditEvent.create({ data: { itemType: 'booking', itemId: id, actorId: input.actor, action: 'truck_replaced' } });
+          }
           break;
         case 'ReleaseAssignment':
           if (booking.assignmentReference !== reference || booking.status !== 'Assigned') {
