@@ -36,6 +36,7 @@ function harness(input: {
   const state = new Map<string, Record<string, unknown>>();
   const blocks: Array<Record<string, string>> = [];
   const tx = {
+    vmmsMaintenanceConflict: { createMany: jest.fn() },
     vmmsMaintenanceHold: { findMany: jest.fn(async () => blocks) },
     $queryRaw: jest.fn(async () => [{ locked: true }]),
     $executeRaw: jest.fn(async (sql: TemplateStringsArray, ...values: unknown[]) => {

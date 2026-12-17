@@ -40,7 +40,7 @@ export async function assertNoMaintenance(db: Db, vehicleId: string, date: strin
     throw new ConflictException({
       statusCode: 409,
       code: 'VEHICLE_MAINTENANCE_PENDING',
-      message: `Maintenance on this date (VMMS ${pending.workOrderNumber}) is waiting for review.`,
+      message: `This truck is blocked for maintenance on this date (VMMS ${pending.workOrderNumber}).`,
     });
   }
   if (found.length) {
