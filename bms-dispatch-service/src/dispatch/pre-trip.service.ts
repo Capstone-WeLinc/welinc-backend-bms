@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma.service';
 import { BookingClient } from '../booking-client.service';
 import { isCancelled, TeamJobOrdersService } from './team-job-orders';
 import { PRE_TRIP_CHECKLIST, PRE_TRIP_SEVERITY_BY_VERSION } from './pre-trip-checklist';
+import { TripEligibilityService } from '../integrations/vmms/trip-eligibility.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -55,6 +56,7 @@ export class PreTripService {
     private readonly prisma: PrismaService,
     private readonly team: TeamJobOrdersService,
     private readonly bookings: BookingClient,
+    private readonly eligibility?: TripEligibilityService,
   ) {}
 
   async checklist(bookingUuid: string, actor: Actor) {
@@ -195,6 +197,10 @@ export class PreTripService {
     const assignment = await this.assertAssignedDriver(bookingUuid, actor.userId);
     if (!assignment.driverId || !assignment.vehicleId) throw new ConflictException('A driver and vehicle must be assigned before trip start');
     if (PRE_TRIP_CHECKLIST.status !== 'ACTIVE') throw new ConflictException({ code: 'CHECKLIST_INACTIVE', message: 'The BMS pre-trip checklist has not been approved and activated.' });
+    // Spec bms/0083: asked before the trip is recorded; a repeat of a recorded start is not re-checked.
+    if (this.eligibility && !(await this.prisma.preTripStart.findUnique({ where: { bookingUuid } }))) {
+      await this.eligibility.assertEligible(await this.bookings.get(bookingUuid), assignment.vehicleId, assignment.dispatchTime);
+    }
     try {
       return await this.prisma.$transaction(async (tx) => {
         const existing = await tx.preTripStart.findUnique({ where: { bookingUuid } });

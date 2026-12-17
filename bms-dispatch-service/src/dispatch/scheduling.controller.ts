@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { BmsRoles, DispatchAuthGuard } from '../dispatch-auth.guard';
 import { DispatchService } from './dispatch.service';
@@ -39,6 +39,11 @@ export class SchedulingController {
 
   @Get(':id')
   get(@Param('id') id: string) { return this.dispatch.schedule(id); }
+
+  @Get(':id/trip-eligibility')
+  tripEligibility(@Param('id') id: string, @Query('vehicleId') vehicleId = '', @Query('dispatchTime') dispatchTime = '') {
+    return this.dispatch.tripEligibility(id, vehicleId, dispatchTime);
+  }
 
   @Get(':id/resource-timing')
   resourceTiming(@Param('id') id: string) { return this.dispatch.resourceTiming(id); }
