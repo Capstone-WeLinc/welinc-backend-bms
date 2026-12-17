@@ -20,8 +20,8 @@ const CATEGORY_TRUCK_TYPES: Record<string, string[]> = {
   'medium duty': ['6w 14ft. with lifter'],
   'light duty': ['10ft. closed van', '4w l300 fb van'],
 };
-const normalType = (value?: string | null) => String(value ?? '').trim().toLowerCase();
-function carriesType(truckType: string, wanted: string) {
+export const normalType = (value?: string | null) => String(value ?? '').trim().toLowerCase();
+export function carriesType(truckType: string, wanted: string) {
   return Boolean(wanted) && (truckType === wanted || (CATEGORY_TRUCK_TYPES[truckType]?.includes(wanted) ?? false));
 }
 

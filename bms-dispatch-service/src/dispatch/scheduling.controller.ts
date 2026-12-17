@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { BmsRoles, DispatchAuthGuard } from '../dispatch-auth.guard';
 import { DispatchService } from './dispatch.service';
@@ -25,16 +25,10 @@ export class SchedulingController {
   @Get('maintenance-reviews')
   maintenanceReviews() { return this.feed.reviews(); }
 
-  @Post('maintenance-reviews/:reviewId/approve') @HttpCode(200)
-  approveMaintenance(@Param('reviewId', ParseUUIDPipe) id: string, @Req() request: Request & { bmsIdentity?: { sub?: string } }) {
-    return this.feed.decide(id, 'CONFIRMED', request.bmsIdentity?.sub ?? '');
-  }
-
-  @Post('maintenance-reviews/:reviewId/reject') @HttpCode(200)
-  rejectMaintenance(@Param('reviewId', ParseUUIDPipe) id: string, @Body() body: { reason?: unknown }, @Req() request: Request & { bmsIdentity?: { sub?: string } }) {
-    const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
-    if (!reason || reason.length > 300) throw new BadRequestException('Give a reason of up to 300 characters');
-    return this.feed.decide(id, 'REJECTED', request.bmsIdentity?.sub ?? '', reason);
+  // Admin sees the schedules; only Operations acknowledges
+  @Post('maintenance-reviews/:reviewId/acknowledge') @HttpCode(200) @BmsRoles('OPERATIONS')
+  acknowledgeMaintenance(@Param('reviewId', ParseUUIDPipe) id: string, @Req() request: Request & { bmsIdentity?: { sub?: string } }) {
+    return this.feed.acknowledge(id, request.bmsIdentity?.sub ?? '');
   }
 
   @Get(':id')

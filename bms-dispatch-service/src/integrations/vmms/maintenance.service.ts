@@ -124,10 +124,10 @@ export class MaintenanceService {
     });
   }
 
-  /** Confirmed blocks that haven't ended, for the office calendar. */
+  /** Blocks that haven't ended, for the office calendar. */
   async blocks() {
     const items = await this.prisma.vmmsMaintenanceHold.findMany({
-      where: { state: 'CONFIRMED', endDate: { gte: manilaDate() } },
+      where: { state: { in: ['CONFIRMED', 'PENDING'] }, endDate: { gte: manilaDate() } },
       orderBy: { startDate: 'asc' },
       select: { id: true, vehicleId: true, plateNumber: true, startDate: true, endDate: true, workOrderNumber: true },
     });

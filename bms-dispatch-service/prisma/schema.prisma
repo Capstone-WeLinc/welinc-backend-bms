@@ -490,7 +490,19 @@ model VmmsMaintenanceHold {
   reviewedBy            String?   @map("reviewed_by") @db.VarChar(100)
   reviewedAt            DateTime? @map("reviewed_at") @db.Timestamptz(6)
   reviewReason          String?   @map("review_reason") @db.VarChar(300)
+  // The feed version Operations acknowledged; reviewedBy and reviewedAt say who and when
+  acknowledgedVersion   Int?      @map("acknowledged_version")
 
   @@index([vehicleId, endDate])
   @@map("vmms_maintenance_holds")
+}
+
+// Spec bms/0072: the trips a maintenance block has clashed with. Kept after they are resolved.
+model VmmsMaintenanceConflict {
+  holdId      String   @map("hold_id") @db.Uuid
+  bookingUuid String   @map("booking_uuid") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@id([holdId, bookingUuid])
+  @@map("vmms_maintenance_conflicts")
 }

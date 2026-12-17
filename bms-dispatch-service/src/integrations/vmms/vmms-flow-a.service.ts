@@ -308,7 +308,7 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
       }) : [],
       tx.vmmsWorkImpact.findMany(),
       vehicleIds.length ? tx.vmmsMaintenanceHold.findMany({
-        where: { vehicleId: { in: vehicleIds }, state: 'CONFIRMED', endDate: { gte: today } },
+        where: { vehicleId: { in: vehicleIds }, state: { in: ['CONFIRMED', 'PENDING'] }, endDate: { gte: today } },
       }) : [],
     ]);
     const statusById = new Map(statuses.map((status) => [status.vehicleId, status]));
@@ -334,6 +334,12 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
       // Spec bms/0072: a trip on a confirmed maintenance date clashes whatever the truck's status is today
       const block = blocks.find((item) => item.vehicleId === assignment.vehicleId
         && item.startDate <= assignment.serviceDate && assignment.serviceDate <= item.endDate);
+      if (block) {
+        // Remembered so the clash can show as Resolved once the trip has moved off this truck or date
+        await tx.vmmsMaintenanceConflict.createMany({
+          data: [{ holdId: block.id, bookingUuid: assignment.bookingUuid }], skipDuplicates: true,
+        });
+      }
       if (block && !lifecycleAffectsAllTrips) {
         desired.set(assignment.bookingUuid, {
           bookingUuid: assignment.bookingUuid,

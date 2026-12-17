@@ -9,6 +9,8 @@ import { manilaDate } from '../vrms/vrms-repairs.service';
 import { lockTruck } from './maintenance-block';
 import { VmmsFlowAService } from './vmms-flow-a.service';
 import { bodyHash } from './vmms-events.service';
+import { BookingClient } from '../../booking-client.service';
+import { carriesType, normalType } from '../../dispatch/dispatch.service';
 
 const POLL_MS = 60_000;
 const STALE_MS = 5 * 60_000;
@@ -43,7 +45,7 @@ export function isFeedSchedule(item: unknown): item is FeedSchedule {
  */
 export function fromVmms(item: unknown): FeedSchedule | null {
   const raw = (item ?? {}) as Record<string, unknown>;
-  const closed = Boolean(raw.deletedAt) || raw.status === 'CANCELLED' || raw.status === 'COMPLETED';
+  const closed = Boolean(raw.deletedAt) || raw.status === 'CANCELLED' || raw.status === 'COMPLETED' || raw.status === 'DONE';
   const day = raw.serviceDate ?? (closed ? '1970-01-01' : null);
   const schedule = {
     maintenanceScheduleId: raw.scheduleId,
@@ -61,7 +63,7 @@ export function fromVmms(item: unknown): FeedSchedule | null {
 
 /**
  * Spec bms/0072: VMMS saves its schedules without asking BMS. BMS reads them, blocks the dates at once
- * (PENDING) until Admin or Operations approve. Nothing here writes to VMMS.
+ * (PENDING) and flags the booked trips. Operations only acknowledges. Nothing here writes to VMMS.
  */
 @Injectable()
 export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
@@ -75,6 +77,7 @@ export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
     @Inject(FLEET_PROVIDER) private readonly fleet: FleetProvider,
     private readonly flowA: VmmsFlowAService,
     private readonly config: ConfigService,
+    private readonly bookings: BookingClient,
   ) {}
 
   onModuleInit() {
@@ -100,23 +103,23 @@ export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
     if (this.running) return;
     this.running = true;
     try {
-      let released = false;
+      let changed = false;
       for (const raw of await this.fleet.maintenanceSchedules()) {
         const item = fromVmms(raw);
         if (!item) {
           this.logger.warn('Skipped an unusable schedule in the VMMS feed');
           continue;
         }
-        released = (await this.apply(item)) || released;
+        changed = (await this.apply(item)) || changed;
       }
       this.lastReadAt = new Date();
-      if (released) await this.flowA.syncAffectedBookingStatuses();
+      if (changed) await this.flowA.syncAffectedBookingStatuses();
     } finally {
       this.running = false;
     }
   }
 
-  /** Applies one schedule. Returns true when a block was removed. */
+  /** Applies one schedule. Returns true when a block was added or removed, so trips were re-checked. */
   async apply(item: FeedSchedule, today = manilaDate()) {
     return this.prisma.$transaction(async (tx) => {
       await lockTruck(tx, item.vmmsVehicleId);
@@ -146,9 +149,9 @@ export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
       }
       if (item.endDate < today) return false;
 
-      // A move: the unreviewed block goes. An approved one stays until the new dates are reviewed.
+      // A move: the block follows VMMS at once and needs a new acknowledgment
       await tx.vmmsMaintenanceHold.updateMany({
-        where: { maintenanceScheduleId: item.maintenanceScheduleId, state: 'PENDING' },
+        where: { maintenanceScheduleId: item.maintenanceScheduleId, state: { in: ['PENDING', 'CONFIRMED'] } },
         data: { state: 'REPLACED' },
       });
       const id = randomUUID();
@@ -159,56 +162,93 @@ export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
         workOrderNumber: item.workOrderNumber, startDate: item.startDate, endDate: item.endDate,
         scheduleVersion: item.version, state: 'PENDING', expiresAt: new Date(),
       } });
+      // Flags the trips on these dates and tells Operations and Customer Support about each
+      await this.flowA.applyMaintenance(tx);
       await queueNotifications(tx, [{
         dedupeKey: `vmms.review:${id}`,
         role: 'OPERATIONS',
         kind: 'vmms.maintenance_review',
-        title: 'Maintenance schedule needs review',
+        title: 'Maintenance schedule to acknowledge',
         message: `${item.workOrderNumber} · ${item.vehiclePlate}: ${item.startDate} to ${item.endDate}`,
         href: '/operations/scheduling',
       }]);
-      return false;
+      return true;
     });
   }
 
+  /**
+   * The schedules Operations still has something to do with: not acknowledged, or with a trip still on
+   * the blocked truck and date. Acknowledging and resolving are tracked apart.
+   */
   async reviews() {
-    const items = await this.prisma.vmmsMaintenanceHold.findMany({
-      where: { state: 'PENDING', endDate: { gte: manilaDate() } },
+    const today = manilaDate();
+    const holds = await this.prisma.vmmsMaintenanceHold.findMany({
+      where: { state: { in: ['PENDING', 'CONFIRMED'] }, scheduleVersion: { not: null }, endDate: { gte: today } },
       orderBy: { startDate: 'asc' },
-      select: { id: true, plateNumber: true, startDate: true, endDate: true, workOrderNumber: true, reviewReason: true },
     });
+    const conflicts = holds.length
+      ? await this.prisma.vmmsMaintenanceConflict.findMany({ where: { holdId: { in: holds.map((hold) => hold.id) } } })
+      : [];
+    const ids = [...new Set(conflicts.map((conflict) => conflict.bookingUuid))];
+    const assignments = ids.length ? await this.prisma.dispatchAssignment.findMany({ where: { bookingUuid: { in: ids } } }) : [];
+    // Booking numbers and the chosen truck type; the list still shows when Booking can't be read
+    const bookings = ids.length ? await this.bookings.byIds(ids).catch(() => []) : [];
+    const items = [];
+    for (const hold of holds) {
+      const trips = [];
+      for (const { bookingUuid } of conflicts.filter((conflict) => conflict.holdId === hold.id)) {
+        const assignment = assignments.find((row) => row.bookingUuid === bookingUuid);
+        const booking = bookings.find((row) => row.id === bookingUuid);
+        const open = assignment?.state === 'CONFIRMED' && assignment.vehicleId === hold.vehicleId
+          && assignment.serviceDate >= hold.startDate && assignment.serviceDate <= hold.endDate;
+        const status = !open ? 'Resolved'
+          : (await this.hasReplacement(assignment.serviceDate, hold.vehicleId, (booking as { selectedTruck?: { truckTypeId?: string; name?: string } } | undefined)?.selectedTruck)) ? 'Open' : 'Waiting for Customer Support';
+        trips.push({
+          bookingUuid, bookingNo: booking?.bookingNo ?? null, client: booking?.client ?? null,
+          serviceDate: assignment?.serviceDate ?? null, status,
+        });
+      }
+      const acknowledged = hold.acknowledgedVersion != null;
+      if (acknowledged && trips.every((trip) => trip.status === 'Resolved')) continue;
+      items.push({
+        id: hold.id, plateNumber: hold.plateNumber, startDate: hold.startDate, endDate: hold.endDate,
+        workOrderNumber: hold.workOrderNumber, acknowledgedAt: acknowledged ? hold.reviewedAt?.toISOString() ?? null : null,
+        acknowledged, trips,
+      });
+    }
     const stale = this.enabled() && (!this.lastReadAt || Date.now() - this.lastReadAt.getTime() > STALE_MS);
     return { items, feed: { stale, lastReadAt: this.lastReadAt?.toISOString() ?? null } };
   }
 
-  /**
-   * Approving makes the block permanent and flags booked trips. Rejecting only records the reason:
-   * maintenance has priority, so the truck stays blocked until VMMS changes the schedule.
-   */
-  async decide(id: string, decision: 'CONFIRMED' | 'REJECTED', actor: string, reason?: string) {
+  /** Whether another truck of the customer's type is free that day. */
+  private async hasReplacement(date: string, blockedId: string, wanted?: { truckTypeId?: string; name?: string } | null) {
+    const fleet = await this.fleet.vehicles();
+    const typeOf = (item?: { truckTypeId?: string | null; type?: string | null }) => normalType(item?.truckTypeId || item?.type);
+    const type = normalType(wanted?.truckTypeId || wanted?.name) || typeOf(fleet.find((item) => item.id === blockedId));
+    const [booked, blocked] = await Promise.all([
+      this.prisma.dispatchAssignment.findMany({ where: { serviceDate: date, state: { in: ['PENDING', 'CONFIRMED', 'RELEASING'] } } }),
+      this.prisma.vmmsMaintenanceHold.findMany({ where: { state: { in: ['PENDING', 'CONFIRMED'] }, startDate: { lte: date }, endDate: { gte: date } } }),
+    ]);
+    const taken = new Set([blockedId, ...booked.map((row) => row.vehicleId), ...blocked.map((row) => row.vehicleId)]);
+    return fleet.some((item) => !taken.has(item.id) && item.status === 'AVAILABLE' && carriesType(typeOf(item), type));
+  }
+
+  /** Records who saw which version. It changes no block, booking or Job Order, and VMMS isn't told. */
+  async acknowledge(id: string, actor: string) {
     await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const found = await tx.vmmsMaintenanceHold.findUnique({ where: { id } });
-      if (!found) throw new NotFoundException('Maintenance review not found');
+      if (!found) throw new NotFoundException('Maintenance schedule not found');
       await lockTruck(tx, found.vehicleId);
       const row = await tx.vmmsMaintenanceHold.findUnique({ where: { id } });
-      if (row?.state !== 'PENDING') throw new ConflictException('This schedule was already reviewed or has changed');
-      const review = { reviewedBy: actor, reviewedAt: new Date(), reviewReason: reason ?? null };
-      if (decision === 'REJECTED') {
-        await tx.vmmsMaintenanceHold.update({ where: { id }, data: review });
-        return;
+      if (!row || !['PENDING', 'CONFIRMED'].includes(row.state) || row.scheduleVersion == null) {
+        throw new ConflictException('This schedule has changed. Refresh and check it again.');
       }
-      // The earlier approved dates no longer hold: VMMS moved the schedule
-      await tx.vmmsMaintenanceHold.updateMany({
-        where: { maintenanceScheduleId: row.maintenanceScheduleId, state: 'CONFIRMED' },
-        data: { state: 'REPLACED' },
-      });
+      if (row.acknowledgedVersion != null) return;
       await tx.vmmsMaintenanceHold.update({
         where: { id },
-        data: { state: decision, ...review },
+        data: { acknowledgedVersion: row.scheduleVersion, reviewedBy: actor, reviewedAt: new Date(), reviewReason: null },
       });
-      await this.flowA.applyMaintenance(tx);
     });
-    if (decision === 'CONFIRMED') await this.flowA.syncAffectedBookingStatuses();
-    return { id, state: decision === 'CONFIRMED' ? decision : 'PENDING' };
+    return { id, acknowledged: true };
   }
 }
