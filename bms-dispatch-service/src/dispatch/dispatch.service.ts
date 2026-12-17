@@ -6,6 +6,7 @@ import { BookingClient, BookingRecord } from '../booking-client.service';
 import { FleetService } from '../fleet/fleet.service';
 import { checkBookingTiming, worstTiming, type TimedBooking, type TimingResult } from './assignment-timing';
 import { assertNoMaintenance, lockTruck } from '../integrations/vmms/maintenance-block';
+import { TripEligibilityService } from '../integrations/vmms/trip-eligibility.service';
 import { queueNotifications } from '../notifications/notification-outbox';
 import { assignedNotices, crewAccounts, truckReplacedNotices } from '../notifications/dispatch-notices';
 
@@ -96,7 +97,7 @@ export class DispatchService {
   // Each lookup is a paid Google request, and the same addresses repeat while a dialog is open.
   private readonly travelCache = new Map<string, { minutes: number; expiresAt: number }>();
 
-  constructor(private readonly prisma: PrismaService, private readonly bookings: BookingClient, private readonly fleet: FleetService) {}
+  constructor(private readonly prisma: PrismaService, private readonly bookings: BookingClient, private readonly fleet: FleetService, private readonly eligibility?: TripEligibilityService) {}
 
   /** Repair legacy/interrupted Pending rows from their authoritative assignment without resending notices. */
   private async catchUpDistributions(only?: string[]) {
@@ -175,6 +176,14 @@ export class DispatchService {
     }));
     const summarize = (group: Map<string, TimingResult[]>) => Object.fromEntries([...group].map(([key, results]) => [key, worstTiming(results)]));
     return { vehicles: summarize(groups.vehicles), drivers: summarize(groups.drivers), helpers: summarize(groups.helpers) };
+  }
+
+  /** Spec bms/0083: advisory preview; assigning checks again. */
+  async tripEligibility(id: string, vehicleId: string, dispatchTime: string) {
+    requireUuid(id);
+    requireUuid(vehicleId);
+    if (!this.eligibility) return { status: 'disabled' as const };
+    return this.eligibility.check(await this.bookings.get(id), vehicleId, dispatchTime);
   }
 
   private async enforceTiming(id: string, input: { vehicleId: string | null; driverId: string | null; helperIds: string[] }, travelConfirmed: boolean) {
@@ -455,6 +464,8 @@ export class DispatchService {
     await this.fleet.checkAssignment(vehicleId, driverId, helperIds as string[], String(booking.date ?? ''));
     // Spec bms/0072: asked here first, so a refused reassignment keeps the team it has
     if (vehicleId) await assertNoMaintenance(this.prisma, vehicleId, String(booking.date ?? ''));
+    // Spec bms/0083: after the truck's own availability, so a repair or maintenance reason still wins.
+    await this.eligibility?.assertEligible(booking, vehicleId, dispatchTime);
     if ((await this.bookings.pendingChange(id)).pending) throw new ConflictException('This booking has a pending reschedule or cancellation request');
     const conflict = await this.prisma.dispatchAssignment.findFirst({ where: {
       bookingUuid: { not: id }, serviceDate: booking.date, dispatchTime,
@@ -513,6 +524,7 @@ export class DispatchService {
       bookingUuid: { not: id }, serviceDate: booking.date, vehicleId, state: { in: ['PENDING', 'CONFIRMED', 'RELEASING'] },
     } });
     if (held) throw new ConflictException('That truck is already booked on this date');
+    await this.eligibility?.assertEligible(booking, vehicleId, assignment.dispatchTime);
 
     const oldVehicleId = assignment.vehicleId;
     const plate = next.plateNumber ?? 'Subcon';
@@ -745,6 +757,7 @@ export class DispatchService {
       return this.assignment(bookingUuid);
     }
     if (item.state !== 'PENDING') throw new ConflictException('Only pending assignment commands can be retried');
+    await this.eligibility?.assertEligible(await this.bookings.get(bookingUuid), item.vehicleId, item.dispatchTime);
     return this.confirmAssignment(bookingUuid, {
       dispatchTime: item.dispatchTime, garage: item.garage, deliveryType: item.deliveryType,
       vehicleId: item.vehicleId, driverId: item.driverId, helperIds: item.helperIds,

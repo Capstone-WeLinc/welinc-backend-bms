@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma.service';
 import { BookingClient } from '../booking-client.service';
 import { FLEET_PROVIDER, type FleetProvider } from './fleet-provider';
+import { TripEligibilityService } from '../integrations/vmms/trip-eligibility.service';
 
 const STATUS = ['Available', 'On Duty', 'Off Duty', 'On Leave'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -76,7 +77,7 @@ type AvailabilityAssignment = {
 /** The availability page's search and filters (spec bms/0032). */
 export type AvailabilityQuery = { page: number; pageSize: number; search: string; status: string; garage: string; type: string };
 
-const DISPLAY_STATUSES = ['Available', 'Assigned', 'Under Maintenance', 'Under Repair'];
+const DISPLAY_STATUSES = ['Available', 'Assigned', 'Under Maintenance', 'Under Repair', 'Unavailable'];
 
 /** Reads `?page=&pageSize=&search=&status=&garage=&type=`; "All" or empty means no filter. */
 export function parseAvailabilityQuery(query: Record<string, string | undefined>): AvailabilityQuery {
@@ -138,6 +139,7 @@ export class FleetService {
     private readonly bookings: BookingClient,
     @Inject(FLEET_PROVIDER) private readonly provider: FleetProvider,
     private readonly availability: CrewAvailabilityService,
+    private readonly eligibility?: TripEligibilityService,
   ) {}
 
   garages() { return this.provider.garages(); }
@@ -280,12 +282,33 @@ export class FleetService {
    */
   async vehicleAvailabilityPage(query: AvailabilityQuery) {
     const bases = await this.availabilityBase();
-    const matching = bases.filter((base) => matchesAvailabilityQuery(base, query));
+    // Number coding right now (spec bms/0083), which VMMS answers: a coded truck that would read
+    // "Available" reads "Unavailable", and the "Unavailable" filter lists every coded truck.
+    const { status } = query;
+    let matching = bases.filter((base) => matchesAvailabilityQuery(base, { ...query, status: 'All' }));
+    let coded = new Map<string, unknown>();
+    let codingUnchecked = false;
+    if (status === 'Unavailable') {
+      coded = await this.eligibility!.codingNow(matching.map(({ vehicle }) => String(vehicle.id)));
+    } else if (this.eligibility?.enabled && (status === 'All' || status === 'Available')) {
+      try {
+        coded = await this.eligibility.codingNow(matching.map(({ vehicle }) => String(vehicle.id)));
+      } catch {
+        // The everyday list must still load; the page says coding was not checked.
+        codingUnchecked = true;
+      }
+    }
+    const isCoded = ({ vehicle }: (typeof bases)[number]) => coded.has(String(vehicle.id));
+    if (status === 'Unavailable') matching = matching.filter(isCoded);
+    else if (status !== 'All') matching = matching.filter((base) => matchesAvailabilityQuery(base, query) && !(status === 'Available' && isCoded(base)));
     const pageCount = Math.max(1, Math.ceil(matching.length / query.pageSize));
     const page = Math.min(query.page, pageCount);
     const slice = matching.slice((page - 1) * query.pageSize, page * query.pageSize);
     return {
-      vehicles: await this.availabilityRows(slice),
+      vehicles: (await this.availabilityRows(slice)).map((row) => (coded.has(String(row.id))
+        && (status === 'Unavailable' || displayVehicleStatus(row.status, Boolean(row.isAssigned)) === 'Available')
+        ? { ...row, numberCoding: coded.get(String(row.id)) ?? {} } : row)),
+      codingUnchecked,
       fleet: this.provider.fleetSource(),
       total: matching.length,
       page,
