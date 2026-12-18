@@ -40,10 +40,16 @@ describe('Flow A Booking status sync', () => {
   // Spec bms/0067
   it('emails each customer once, naming the cause', async () => {
     const { service, sendNeedsReschedule } = setup([id, other]);
-    await service.markNeedsReschedule([id, other], { [id]: 'UNDER_REPAIR', [other]: 'UNDER_MAINTENANCE' });
+    await service.markNeedsReschedule([id, other], { [id]: 'UNDER_REPAIR', [other]: 'UNDER_MAINTENANCE' }, true);
     expect(sendNeedsReschedule).toHaveBeenCalledTimes(2);
     expect(sendNeedsReschedule).toHaveBeenCalledWith(expect.objectContaining({ id }), 'UNDER_REPAIR');
     expect(sendNeedsReschedule).toHaveBeenCalledWith(expect.objectContaining({ id: other }), 'UNDER_MAINTENANCE');
+  });
+
+  it('sends no email by default (the date has not changed yet)', async () => {
+    const { service, sendNeedsReschedule } = setup([id]);
+    await expect(service.markNeedsReschedule([id], { [id]: 'UNDER_REPAIR' })).resolves.toEqual({ updated: 1 });
+    expect(sendNeedsReschedule).not.toHaveBeenCalled();
   });
 
   it('sends nothing for a booking that was already flagged', async () => {
@@ -54,12 +60,12 @@ describe('Flow A Booking status sync', () => {
 
   it('says "unavailable" when the cause is unknown', async () => {
     const { service, sendNeedsReschedule } = setup([id]);
-    await service.markNeedsReschedule([id]);
+    await service.markNeedsReschedule([id], undefined, true);
     expect(sendNeedsReschedule).toHaveBeenCalledWith(expect.anything(), null);
   });
 
   it('keeps the flag when the email fails', async () => {
     const { service } = setup([id], true);
-    await expect(service.markNeedsReschedule([id], { [id]: 'UNDER_REPAIR' })).resolves.toEqual({ updated: 1 });
+    await expect(service.markNeedsReschedule([id], { [id]: 'UNDER_REPAIR' }, true)).resolves.toEqual({ updated: 1 });
   });
 });

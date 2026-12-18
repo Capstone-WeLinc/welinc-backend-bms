@@ -208,8 +208,8 @@ export class BookingService {
     return booking;
   }
 
-  /** Internal Flow A synchronization; never sends customer notices or invokes booking workflows. */
-  async markNeedsReschedule(ids: unknown, causes?: unknown) {
+  /** Internal Flow A synchronization; emails the customer only when notify is true (default: no email). */
+  async markNeedsReschedule(ids: unknown, causes?: unknown, notify = false) {
     if (!Array.isArray(ids) || ids.length > 1000 || !ids.every((id) => typeof id === 'string' && uuid(id))) {
       throw new BadRequestException('ids must be up to 1000 booking UUIDs');
     }
@@ -219,7 +219,8 @@ export class BookingService {
     // Only the bookings flagged by this call; one already flagged is not in this list, so it is never emailed twice
     const flipping = (await this.prisma.booking.findMany({ where: eligible, select: { id: true } })).map((item) => item.id);
     const result = await this.prisma.booking.updateMany({ where: { ...eligible, id: { in: flipping } }, data: { status: 'Needs Reschedule', version: { increment: 1 } } });
-    if (result.count) await this.emailFlagged(flipping, causes);
+    // Spec bms/0072: flagging alone never emails; the customer hears only when the date changes (reschedule flow)
+    if (result.count && notify) await this.emailFlagged(flipping, causes);
     return { updated: result.count };
   }
 
