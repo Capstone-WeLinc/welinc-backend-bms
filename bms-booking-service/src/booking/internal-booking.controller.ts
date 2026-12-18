@@ -38,9 +38,9 @@ export class InternalBookingController {
 
   /** Flow A changes only currently assigned bookings; retries leave other statuses untouched. */
   @Post('needs-reschedule')
-  needsReschedule(@Body() body: { ids?: unknown; causes?: unknown }, @Headers('x-bms-service-key') key: string) {
+  needsReschedule(@Body() body: { ids?: unknown; causes?: unknown; notify?: unknown }, @Headers('x-bms-service-key') key: string) {
     authenticate(key);
-    return this.bookings.markNeedsReschedule(body?.ids, body?.causes);
+    return this.bookings.markNeedsReschedule(body?.ids, body?.causes, body?.notify === true);
   }
 
   /** Flow F: flags a defect booking and creates its internal CS notification without customer email. */
