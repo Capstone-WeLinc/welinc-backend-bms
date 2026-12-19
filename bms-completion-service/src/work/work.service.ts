@@ -555,7 +555,20 @@ export class WorkService {
     )) {
       throw new BadRequestException('Invalid closing odometer reading');
     }
-    const reportedVmmsVehicleId = await this.dispatch.assignedVehicleId(bookingUuid);
+    const submittedVmmsVehicleId = body.vmmsVehicleId;
+    let reportedVmmsVehicleId: string | null;
+    if (Object.prototype.hasOwnProperty.call(body, 'vmmsVehicleId')) {
+      if (submittedVmmsVehicleId === null) {
+        reportedVmmsVehicleId = null;
+      } else if (typeof submittedVmmsVehicleId === 'string' && UUID.test(submittedVmmsVehicleId)) {
+        reportedVmmsVehicleId = submittedVmmsVehicleId;
+      } else {
+        throw new BadRequestException('Invalid VMMS vehicle ID');
+      }
+    } else {
+      // Older mobile clients do not include the offline vehicle snapshot.
+      reportedVmmsVehicleId = await this.dispatch.assignedVehicleId(bookingUuid);
+    }
     const submittedAt = body.submittedAt == null ? null : new Date(String(body.submittedAt));
     if (submittedAt && !Number.isFinite(submittedAt.getTime())) throw new BadRequestException('Invalid submission time');
     if (body.baseVersion != null && typeof body.baseVersion !== 'string') throw new BadRequestException('Invalid version');

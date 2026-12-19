@@ -9,6 +9,15 @@ import { TripEligibilityService } from '../integrations/vmms/trip-eligibility.se
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+function manilaToday(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
 type Actor = { userId: string; role: string };
 type Answer = { itemCode: string; passed: boolean; note?: string };
 
@@ -197,9 +206,19 @@ export class PreTripService {
     const assignment = await this.assertAssignedDriver(bookingUuid, actor.userId);
     if (!assignment.driverId || !assignment.vehicleId) throw new ConflictException('A driver and vehicle must be assigned before trip start');
     if (PRE_TRIP_CHECKLIST.status !== 'ACTIVE') throw new ConflictException({ code: 'CHECKLIST_INACTIVE', message: 'The BMS pre-trip checklist has not been approved and activated.' });
-    // Spec bms/0083: asked before the trip is recorded; a repeat of a recorded start is not re-checked.
-    if (this.eligibility && !(await this.prisma.preTripStart.findUnique({ where: { bookingUuid } }))) {
-      await this.eligibility.assertEligible(await this.bookings.get(bookingUuid), assignment.vehicleId, assignment.dispatchTime);
+    // A passing inspection may be completed early, but a new trip can only start on its service date.
+    // A repeat of an already-recorded start is handled idempotently and is not re-checked.
+    if (!(await this.prisma.preTripStart.findUnique({ where: { bookingUuid }, select: { id: true } }))) {
+      const booking = await this.bookings.get(bookingUuid);
+      if (String(booking.date ?? '').slice(0, 10) !== manilaToday()) {
+        throw new ConflictException({
+          code: 'TRIP_START_OUTSIDE_SERVICE_DATE',
+          message: 'A trip can only start on the job order service date.',
+        });
+      }
+      if (this.eligibility) {
+        await this.eligibility.assertEligible(booking, assignment.vehicleId, assignment.dispatchTime);
+      }
     }
     try {
       return await this.prisma.$transaction(async (tx) => {
