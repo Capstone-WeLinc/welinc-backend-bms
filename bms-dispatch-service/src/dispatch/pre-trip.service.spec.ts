@@ -14,6 +14,17 @@ const FAILED_ID = '8a7915e6-5628-4c45-8bda-8a45ce33310f';
 const PASS_ID = '9c531132-3665-4613-b61c-6e9a1f339f53';
 const TRIP_ID = '7cbb7e88-019c-49dd-a9d1-551fc7257275';
 
+function serviceDateOffset(offset: number): string {
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const [year, month, day] = today.split('-').map(Number);
+  return new Date(Date.UTC(year, month - 1, day + offset)).toISOString().slice(0, 10);
+}
+
 function answers(passed = true) {
   return PRE_TRIP_CHECKLIST.items.map((item, index) => ({
     itemCode: item.code,
@@ -25,6 +36,7 @@ function answers(passed = true) {
 function setup(options: {
   openHold?: boolean;
   clearCount?: number;
+  serviceDate?: string;
 } = {}) {
   const tx = {
     preTripStart: {
@@ -72,7 +84,12 @@ function setup(options: {
   };
   const bookings = {
     list: jest.fn().mockResolvedValue([{ id: BOOKING, status: 'Confirmed' }]),
-    get: jest.fn().mockResolvedValue({ id: BOOKING, bookingNo: 'BK-0070', status: 'Assigned' }),
+    get: jest.fn().mockResolvedValue({
+      id: BOOKING,
+      bookingNo: 'BK-0070',
+      status: 'Assigned',
+      date: options.serviceDate ?? serviceDateOffset(0),
+    }),
     markPreTripNeedsReschedule: jest.fn().mockResolvedValue({ updated: true, bookingNo: 'BK-0070', status: 'Needs Reschedule' }),
   };
   const service = new PreTripService(
@@ -292,6 +309,26 @@ describe('PreTripService', () => {
     expect(result.duplicate).toBe(false);
     expect(result.trip).toMatchObject({ bookingUuid: BOOKING, inspectionId: PASS_ID, driverUserId: DRIVER_USER, vehicleId: VEHICLE_ID });
     expect(tx.preTripStart.create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([-1, 1])('blocks a new trip start when the service date is not today (%s days)', async (offset) => {
+    PRE_TRIP_CHECKLIST.status = 'ACTIVE';
+    const { service, tx, bookings } = setup({ serviceDate: serviceDateOffset(offset) });
+    const passing = {
+      id: PASS_ID,
+      bookingUuid: BOOKING,
+      driverUserId: DRIVER_USER,
+      driverId: DRIVER_ID,
+      vehicleId: VEHICLE_ID,
+      outcome: 'PASS',
+    };
+    tx.preTripInspection.findFirst.mockResolvedValue(passing);
+
+    await expect(service.start(BOOKING, { userId: DRIVER_USER, role: 'DRIVER' }, { inspectionId: PASS_ID }))
+      .rejects.toMatchObject({ response: { code: 'TRIP_START_OUTSIDE_SERVICE_DATE' } });
+
+    expect(bookings.get).toHaveBeenCalledWith(BOOKING);
+    expect(tx.preTripStart.create).not.toHaveBeenCalled();
   });
 
   it('does not show a pass for a previously assigned vehicle as current readiness', async () => {

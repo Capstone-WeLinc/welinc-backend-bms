@@ -12,6 +12,8 @@ const CS = randomUUID();
 const OTHER_CS = randomUUID();
 const BOOKING = randomUUID();
 const NOT_MINE = randomUUID();
+const VEHICLE_AT_SUBMISSION = '00000000-0000-4000-8000-000000000001';
+const VEHICLE_AFTER_REASSIGNMENT = '00000000-0000-4000-8000-000000000002';
 
 // The protective materials catalog as booking serves it (spec bms/0039).
 let catalog: { name: string; price: number }[];
@@ -24,7 +26,7 @@ let commands: Row[];
 /** Each write moves updatedAt forward, like Prisma's @updatedAt. */
 const stamp = () => new Date((clock += 1000));
 
-function setup(options: { vehicleId?: string | null } = {}) {
+function setup(options: { vehicleId?: string | null; tripContextVehicleId?: string | null } = {}) {
   outcomes = [];
   clock = Date.parse('2026-12-01T00:00:00Z');
   bookingStatus = 'Assigned';
@@ -73,11 +75,17 @@ function setup(options: { vehicleId?: string | null } = {}) {
     command: async (_id: string, body: Row) => { commands.push(body); bookingStatus = 'Completed'; return { applied: true }; },
     protectiveMaterials: async () => { catalogReads++; return catalog; },
   };
+  const assignedVehicleId = jest.fn(async () =>
+    options.vehicleId === undefined ? VEHICLE_AT_SUBMISSION : options.vehicleId,
+  );
+  const tripContextVehicleId = options.tripContextVehicleId === undefined
+    ? options.vehicleId ?? VEHICLE_AT_SUBMISSION
+    : options.tripContextVehicleId;
   const dispatch: any = {
     postServiceReadyBookingUuids: async () => [BOOKING, NOT_MINE],
     driverBookingUuids: async (userId: string) => (userId === DRIVER ? [BOOKING] : []),
-    assignedVehicleId: async () => options.vehicleId === undefined ? 'vmms-vehicle-1' : options.vehicleId,
-    tripContext: async () => ({ tripId: randomUUID(), vmmsVehicleId: options.vehicleId === null ? 'vmms-vehicle-1' : options.vehicleId ?? 'vmms-vehicle-1' }),
+    assignedVehicleId,
+    tripContext: async () => ({ tripId: randomUUID(), vmmsVehicleId: tripContextVehicleId }),
     snapshot: async () => ({ garage: '', deliveryType: 'Inhouse', plateNumber: '', assignedTeam: '' }),
   };
   const flowDOutbox = {
@@ -92,6 +100,7 @@ function setup(options: { vehicleId?: string | null } = {}) {
 const form = (extra: Row = {}) => ({
   serviceCompleted: true, arrivalTime: '14:30', addOns: ['Bubble wrap'], paymentMethod: 'BANK_TRANSFER', addOnPayment: 'COD',
   completionNotes: 'Client happy', issueReported: false, issueDetails: '', odometerKm: 12345.6,
+  vmmsVehicleId: VEHICLE_AT_SUBMISSION,
   submittedAt: '2026-12-01T06:30:00.000Z', baseVersion: null, ...extra,
 });
 
@@ -114,7 +123,7 @@ describe('WorkService.submitFromTeam', () => {
       completionNotes: 'Client happy', issueDetails: null, submittedBy: DRIVER, lastEditedBy: DRIVER,
       finalized: false, finalizedBy: null, finalizedAt: null, reportedPaymentMethod: 'BDO', reportedAddOnPayment: 'Cash',
       reportedOdometerKm: 12345.6,
-      reportedVmmsVehicleId: 'vmms-vehicle-1',
+      reportedVmmsVehicleId: VEHICLE_AT_SUBMISSION,
     });
     expect(saved.reportedOdometerReceivedAt).toBeInstanceOf(Date);
     expect(saved.submittedAt.toISOString()).toBe('2026-12-01T06:30:00.000Z');
@@ -136,7 +145,7 @@ describe('WorkService.submitFromTeam', () => {
     await service.submitFromTeam(BOOKING, form({ odometerKm: null }), DRIVER);
     expect(outcomes[0]).toMatchObject({
       reportedOdometerKm: null,
-      reportedVmmsVehicleId: 'vmms-vehicle-1',
+      reportedVmmsVehicleId: VEHICLE_AT_SUBMISSION,
       flowDEligible: true,
     });
     await expect(service.submitFromTeam(BOOKING, form({ odometerKm: -1 }), DRIVER)).rejects.toBeInstanceOf(BadRequestException);
@@ -154,7 +163,7 @@ describe('WorkService.submitFromTeam', () => {
     expect((service as any).flowDOutbox.createForFinalization).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        expectedVmmsVehicleId: 'vmms-vehicle-1',
+        expectedVmmsVehicleId: VEHICLE_AT_SUBMISSION,
         odometerKm: null,
       }),
     );
@@ -169,12 +178,44 @@ describe('WorkService.submitFromTeam', () => {
       expect.anything(),
       expect.objectContaining({
         bookingUuid: BOOKING,
-        expectedVmmsVehicleId: 'vmms-vehicle-1',
+        expectedVmmsVehicleId: VEHICLE_AT_SUBMISSION,
         odometerKm: 12345.6,
         completedAt: new Date('2026-12-01T06:30:00.000Z'),
-        tripContext: expect.objectContaining({ vmmsVehicleId: 'vmms-vehicle-1' }),
+        tripContext: expect.objectContaining({ vmmsVehicleId: VEHICLE_AT_SUBMISSION }),
       }),
     );
+  });
+
+  it('uses the mobile vehicle snapshot when assignment changes before an offline submission syncs', async () => {
+    const service = setup({
+      vehicleId: VEHICLE_AFTER_REASSIGNMENT,
+      tripContextVehicleId: VEHICLE_AT_SUBMISSION,
+    });
+    const submitted = await service.submitFromTeam(BOOKING, form({ vmmsVehicleId: VEHICLE_AT_SUBMISSION }), DRIVER);
+
+    expect(outcomes[0].reportedVmmsVehicleId).toBe(VEHICLE_AT_SUBMISSION);
+    expect((service as any).dispatch.assignedVehicleId).not.toHaveBeenCalled();
+
+    await service.finalize(BOOKING, { version: submitted.version }, CS);
+
+    expect((service as any).flowDOutbox.createForFinalization).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        expectedVmmsVehicleId: VEHICLE_AT_SUBMISSION,
+        tripContext: expect.objectContaining({ vmmsVehicleId: VEHICLE_AT_SUBMISSION }),
+      }),
+    );
+  });
+
+  it('uses the current assignment for older mobile clients without a saved vehicle snapshot', async () => {
+    const service = setup({ vehicleId: VEHICLE_AFTER_REASSIGNMENT });
+    const legacyForm = form();
+    delete legacyForm.vmmsVehicleId;
+
+    await service.submitFromTeam(BOOKING, legacyForm, DRIVER);
+
+    expect(outcomes[0].reportedVmmsVehicleId).toBe(VEHICLE_AFTER_REASSIGNMENT);
+    expect((service as any).dispatch.assignedVehicleId).toHaveBeenCalledWith(BOOKING);
   });
 
   it('finalizes BMS post-service when Dispatch trip context is unavailable and records the block reason', async () => {
@@ -193,8 +234,9 @@ describe('WorkService.submitFromTeam', () => {
 
   it('preserves the existing submission flow when no VMMS vehicle is assigned', async () => {
     const service = setup({ vehicleId: null });
-    await service.submitFromTeam(BOOKING, form({ odometerKm: null }), DRIVER);
+    await service.submitFromTeam(BOOKING, form({ vmmsVehicleId: null, odometerKm: null }), DRIVER);
     expect(outcomes[0].reportedOdometerKm).toBeNull();
+    expect(outcomes[0].flowDEligible).toBe(false);
   });
 
   it('returns a submission with a reason and clears the return after the driver resubmits', async () => {
