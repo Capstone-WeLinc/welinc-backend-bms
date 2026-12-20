@@ -206,6 +206,7 @@ test('only authoritative fleet vehicles appear, with no sample-only vehicles or 
     currentAssignment: { bookingNumber: 'SAMPLE' }, upcomingSchedule: [],
   });
   const prisma = {
+    preTripStart: { findMany: async () => [] },
     dispatchAssignment: { findMany: async () => [] },
     dispatchJobOrder: { findMany: async () => [] },
     helper: { findMany: async () => [] },
@@ -235,6 +236,7 @@ test('trucks and crew only show as busy on the date they are booked', async () =
   const run = async (serviceDate) => {
     const rows = [{ serviceDate, vehicleId, driverId, helperIds: [helperId], state: 'CONFIRMED' }];
     const prisma = {
+      preTripStart: { findMany: async () => [] },
       dispatchAssignment: { findMany: async ({ where }) => rows.filter((row) => !where.serviceDate || row.serviceDate === where.serviceDate) },
       helper: { findMany: async () => [{ id: helperId, userId: helperUser, isActive: true, crewStatus: 'Available' }] },
     };

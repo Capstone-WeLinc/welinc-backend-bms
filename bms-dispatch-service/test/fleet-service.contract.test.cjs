@@ -60,6 +60,7 @@ function dependencies(provider, assignments = [assignment()], bookingRows = [boo
       byIds: async (ids) => { asked.push([...ids]); return bookingRows.filter((row) => ids.includes(row.id)); },
     },
     prisma: {
+      preTripStart: { findMany: async () => [] },
       dispatchAssignment: { findMany: async ({ select, where }) => {
         if (where?.state === 'CONFIRMED') {
           assert.ok(where.serviceDate?.gte, 'availability reads assignments from today onward only');
