@@ -140,6 +140,62 @@ model PreTripStart {
   @@map("bms_pre_trip_starts")
 }
 
+model PostTripInspection {
+  id               String   @id @db.Uuid
+  bookingUuid      String   @map("booking_uuid") @db.Uuid
+  tripId           String   @unique @map("trip_id") @db.Uuid
+  driverUserId     String   @map("driver_user_id") @db.Uuid
+  driverId         String   @map("driver_id") @db.Uuid
+  vehicleId        String   @map("vehicle_id") @db.Uuid
+  checklistVersion String   @map("checklist_version") @db.VarChar(80)
+  checklistSnapshot Json    @map("checklist_snapshot")
+  answers          Json
+  attested         Boolean
+  outcome          String   @db.VarChar(10)
+  bodyHash         String   @map("body_hash") @db.Char(64)
+  completedAt      DateTime @map("completed_at") @db.Timestamptz(6)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([bookingUuid])
+  @@index([vehicleId, completedAt])
+  @@map("bms_post_trip_inspections")
+}
+
+model PostTripVehicleHold {
+  id                  String    @id @db.Uuid
+  vehicleId           String    @map("vehicle_id") @db.Uuid
+  tripId              String    @map("trip_id") @db.Uuid
+  failedInspectionId  String    @unique @map("failed_inspection_id") @db.Uuid
+  status              String    @default("OPEN") @db.VarChar(10)
+  raisedAt            DateTime  @default(now()) @map("raised_at") @db.Timestamptz(6)
+  clearedBy           String?   @map("cleared_by") @db.Uuid
+  clearedAt           DateTime? @map("cleared_at") @db.Timestamptz(6)
+  clearReason         String?   @map("clear_reason") @db.Text
+  passingInspectionId String?   @map("passing_inspection_id") @db.Uuid
+
+  @@index([vehicleId, status])
+  @@map("bms_post_trip_vehicle_holds")
+}
+
+model PostTripVmmsOutbox {
+  eventId        String    @id @map("event_id") @db.Uuid
+  inspectionId   String    @unique @map("inspection_id") @db.Uuid
+  payload        Json
+  status         String    @default("BLOCKED") @db.VarChar(12)
+  blockReason    String?   @map("block_reason") @db.VarChar(80)
+  attempts       Int       @default(0)
+  firstTriedAt   DateTime? @map("first_tried_at") @db.Timestamptz(6)
+  nextAttemptAt  DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(6)
+  lockedUntil    DateTime? @map("locked_until") @db.Timestamptz(6)
+  lastStatusCode Int?      @map("last_status_code")
+  lastError      String?   @map("last_error") @db.VarChar(500)
+  deliveredAt    DateTime? @map("delivered_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([status, nextAttemptAt])
+  @@map("bms_post_trip_vmms_outbox")
+}
+
 // Temporary display-only sample fleet used when a real fleet list has not been provided.
 // These rows are never used by assignment commands or booking scheduling.
 model VehicleAvailabilitySampleVehicle {
