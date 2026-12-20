@@ -5,6 +5,7 @@ import { FleetChangeDto, VehicleAvailabilityDto } from './vmms-events.dto';
 import { VmmsEventsService } from './vmms-events.service';
 import { ConfirmHoldDto, MaintenanceEventDto, MaintenanceHoldDto } from './maintenance.dto';
 import { MaintenanceService } from './maintenance.service';
+import { FleetService } from '../../fleet/fleet.service';
 
 /**
  * Spec bms/0025: the routes VMMS calls, reached through the BMS gateway at
@@ -13,7 +14,15 @@ import { MaintenanceService } from './maintenance.service';
  */
 @Controller('integrations/vmms')
 export class VmmsIntegrationsController {
-  constructor(private readonly events: VmmsEventsService, private readonly maintenance: MaintenanceService) {}
+  constructor(private readonly events: VmmsEventsService, private readonly maintenance: MaintenanceService, private readonly fleet: FleetService) {}
+
+  /** Route A5 (spec bms/0050 AC-22): trucks on a started trip right now; VMMS shows them as In Transit and does nothing else. */
+  @ServiceRoute('fleet.in-transit.read', 'vmms')
+  @Get('fleet/in-transit')
+  @Header('Cache-Control', 'no-store')
+  inTransit() {
+    return this.fleet.inTransitTrips();
+  }
 
   /** Route B6. */
   @ServiceRoute('maintenance.write', 'vmms')
