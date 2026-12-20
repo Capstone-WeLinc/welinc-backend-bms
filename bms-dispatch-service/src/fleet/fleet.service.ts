@@ -77,7 +77,7 @@ type AvailabilityAssignment = {
 /** The availability page's search and filters (spec bms/0032). */
 export type AvailabilityQuery = { page: number; pageSize: number; search: string; status: string; garage: string; type: string };
 
-const DISPLAY_STATUSES = ['Available', 'Assigned', 'Under Maintenance', 'Under Repair', 'Unavailable'];
+const DISPLAY_STATUSES = ['Available', 'Assigned', 'In Transit', 'Under Maintenance', 'Under Repair', 'Unavailable'];
 
 /** Reads `?page=&pageSize=&search=&status=&garage=&type=`; "All" or empty means no filter. */
 export function parseAvailabilityQuery(query: Record<string, string | undefined>): AvailabilityQuery {
@@ -98,13 +98,16 @@ export function parseAvailabilityQuery(query: Record<string, string | undefined>
   };
 }
 
-/** The status a card shows, by the page's rule: "Assigned" means booked today. */
-export function displayVehicleStatus(status: unknown, isAssigned: boolean): string {
+/**
+ * The status a card shows, by the page's rule: "Assigned" means booked today, and "In Transit" means
+ * its driver has started the trip (spec bms/0050).
+ */
+export function displayVehicleStatus(status: unknown, isAssigned: boolean, isInTransit = false): string {
   switch (status) {
     case 'UNDER_MAINTENANCE': case 'Under Maintenance': return 'Under Maintenance';
     case 'UNDER_REPAIR': case 'Under Repair': return 'Under Repair';
-    case 'IN_TRANSIT': case 'In Transit': return 'Assigned';
-    default: return isAssigned ? 'Assigned' : 'Available';
+    case 'IN_TRANSIT': case 'In Transit': return 'In Transit';
+    default: return isInTransit ? 'In Transit' : isAssigned ? 'Assigned' : 'Available';
   }
 }
 
@@ -126,7 +129,7 @@ export function matchesAvailabilityQuery(
     base.driver?.name || '', ...base.helpers.map((helper) => helper.name), vehicle.garage || '',
   ].some((value) => String(value || '').toLowerCase().includes(query.search));
   return searched
-    && (query.status === 'All' || displayVehicleStatus(vehicle.status, Boolean(vehicle.isAssigned)) === query.status)
+    && (query.status === 'All' || displayVehicleStatus(vehicle.status, Boolean(vehicle.isAssigned), Boolean(vehicle.isInTransit)) === query.status)
     && (query.garage === 'All' || String(vehicle.garage || '').trim() === query.garage)
     && (query.type === 'All' || String(availabilityType(vehicle)).trim() === query.type);
 }
@@ -152,7 +155,37 @@ export class FleetService {
       }),
     ]);
     const assigned = new Set(activeAssignments.map((item) => item.vehicleId));
-    return rows.map((vehicle) => ({ ...vehicle, isAssigned: assigned.has(String(vehicle.id)) }));
+    const inTransit = await this.inTransitVehicleIds();
+    return rows.map((vehicle) => ({ ...vehicle, isAssigned: assigned.has(String(vehicle.id)), isInTransit: inTransit.has(String(vehicle.id)), inTransitBookingUuid: inTransit.get(String(vehicle.id)) ?? null }));
+  }
+
+  /**
+   * Trucks whose driver started the trip in the mobile app (spec bms/0050): a recorded start in the last
+   * 24 hours whose booking is not yet Completed or Cancelled. If the booking service can't be read, the
+   * trip is still shown as under way rather than hidden.
+   */
+  private async inTransitVehicleIds(): Promise<Map<string, string>> {
+    return new Map((await this.openTrips()).map((trip) => [trip.vmmsVehicleId, trip.bookingUuid] as [string, string]));
+  }
+
+  /** Started trips still open: started in the last 24 h, booking not Completed or Cancelled. */
+  private async openTrips(): Promise<Array<{ vmmsVehicleId: string; bookingUuid: string; bookingNo: string | null; startedAt: string }>> {
+    const started = await this.prisma.preTripStart.findMany({
+      where: { startedAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } },
+      select: { bookingUuid: true, vehicleId: true, startedAt: true },
+    });
+    if (!started.length) return [];
+    const bookings = await this.bookings.byIds(started.map((item) => item.bookingUuid)).catch(() => []);
+    const byId = new Map(bookings.map((booking) => [booking.id, booking]));
+    return started
+      .filter((item) => !['Completed', 'Cancelled'].includes(String(byId.get(item.bookingUuid)?.status)))
+      .map((item) => ({ vmmsVehicleId: item.vehicleId, bookingUuid: item.bookingUuid, bookingNo: byId.get(item.bookingUuid)?.bookingNo ?? null, startedAt: item.startedAt.toISOString() }));
+  }
+
+  /** Spec bms/0050 AC-22: what VMMS reads to show In Transit (display only). */
+  async inTransitTrips() {
+    const trips = await this.openTrips();
+    return { items: trips.map(({ vmmsVehicleId, bookingNo, startedAt }) => ({ vmmsVehicleId, bookingNo, startedAt })), generatedAt: new Date().toISOString() };
   }
 
   /**
@@ -306,7 +339,7 @@ export class FleetService {
     const slice = matching.slice((page - 1) * query.pageSize, page * query.pageSize);
     return {
       vehicles: (await this.availabilityRows(slice)).map((row) => (coded.has(String(row.id))
-        && (status === 'Unavailable' || displayVehicleStatus(row.status, Boolean(row.isAssigned)) === 'Available')
+        && (status === 'Unavailable' || displayVehicleStatus(row.status, Boolean(row.isAssigned), Boolean(row.isInTransit)) === 'Available')
         ? { ...row, numberCoding: coded.get(String(row.id)) ?? {} } : row)),
       codingUnchecked,
       fleet: this.provider.fleetSource(),
