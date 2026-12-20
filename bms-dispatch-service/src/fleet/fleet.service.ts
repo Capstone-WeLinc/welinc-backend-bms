@@ -99,7 +99,7 @@ export function parseAvailabilityQuery(query: Record<string, string | undefined>
 }
 
 /**
- * The status a card shows, by the page's rule: "Assigned" means booked today, and "In Transit" means
+ * The status a card shows, by the page's rule: "Assigned" means an open booking with its crew from today onward, and "In Transit" means
  * its driver has started the trip (spec bms/0050).
  */
 export function displayVehicleStatus(status: unknown, isAssigned: boolean, isInTransit = false): string {
@@ -151,10 +151,16 @@ export class FleetService {
     const [rows, activeAssignments] = await Promise.all([
       this.provider.vehicles(),
       this.prisma.dispatchAssignment.findMany({
-        where: { state: { in: ['PENDING', 'CONFIRMED', 'RELEASING'] }, serviceDate: manilaToday() }, select: { vehicleId: true },
+        where: { state: { in: ['PENDING', 'CONFIRMED', 'RELEASING'] }, serviceDate: { gte: manilaToday() } },
+        select: { vehicleId: true, driverId: true, helperIds: true },
       }),
     ]);
-    const assigned = new Set(activeAssignments.map((item) => item.vehicleId));
+    // Spec bms/0086: a truck is Assigned once an open booking from today onward has its crew (driver, and
+    // the helpers the truck needs), not only on the service day itself.
+    const required = new Map(rows.map((vehicle) => [String(vehicle.id), Number((vehicle as { requiredHelpers?: number }).requiredHelpers ?? 0)]));
+    const assigned = new Set(activeAssignments
+      .filter((item) => item.driverId && (item.helperIds?.length ?? 0) >= (required.get(String(item.vehicleId)) ?? 0))
+      .map((item) => item.vehicleId));
     const inTransit = await this.inTransitVehicleIds();
     return rows.map((vehicle) => ({ ...vehicle, isAssigned: assigned.has(String(vehicle.id)), isInTransit: inTransit.has(String(vehicle.id)), inTransitBookingUuid: inTransit.get(String(vehicle.id)) ?? null }));
   }
