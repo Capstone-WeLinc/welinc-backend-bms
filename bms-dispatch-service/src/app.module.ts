@@ -16,6 +16,10 @@ import { SchedulingController } from './dispatch/scheduling.controller';
 import { JobOrderController } from './dispatch/job-order.controller';
 import { PreTripController } from './dispatch/pre-trip.controller';
 import { PreTripService } from './dispatch/pre-trip.service';
+import { PostTripController } from './dispatch/post-trip.controller';
+import { PostTripService } from './dispatch/post-trip.service';
+import { VmmsFlowF2Client } from './integrations/vmms/vmms-flow-f2.client';
+import { PostTripVmmsOutboxService } from './integrations/vmms/post-trip-vmms-outbox.service';
 import { AuditController, AuditProvider } from './audit';
 import { InternalDispatchController } from './dispatch/internal-dispatch.controller';
 import { CrewLeaveController } from './crew-leave/crew-leave.controller';
@@ -44,11 +48,12 @@ import { VrmsClient } from './integrations/vrms/vrms.client';
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }), BmsAuthModule],
-  controllers: [HealthController, DispatchController, SchedulingController, JobOrderController, PreTripController, FleetController, AuditController, InternalDispatchController, CrewLeaveController, InternalCrewLeaveController, CrewAvailabilityController, CrewProfileController, VmmsIntegrationsController, VrmsIntegrationsController, RepairsController],
+  controllers: [HealthController, DispatchController, SchedulingController, JobOrderController, PreTripController, PostTripController, FleetController, AuditController, InternalDispatchController, CrewLeaveController, InternalCrewLeaveController, CrewAvailabilityController, CrewProfileController, VmmsIntegrationsController, VrmsIntegrationsController, RepairsController],
   providers: [PrismaService, NotificationOutbox, DispatchAuthGuard, DispatchService,
     { provide: FLEET_PROVIDER, useClass: VmmsFleetProvider },
     FleetService, BookingClient, AuditProvider, CrewLeaveService, CrewAvailabilityService, CrewProfileService,
     LicenseExpiryReminderService, TeamJobOrdersService, PreTripService, PreTripVmmsOutboxService, VmmsFlowFClient,
+    PostTripService, PostTripVmmsOutboxService, VmmsFlowF2Client,
     VmmsEventsService, VmmsFlowAService, VrmsClient, VrmsRepairsService, ExpediteService, MaintenanceService, ScheduleFeedService, TripEligibilityService],
 })
 export class AppModule {}

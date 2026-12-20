@@ -13,6 +13,8 @@ export type Env = {
   TRUST_PROXY_HOPS: number;
   BMS_PRE_TRIP_CHECKLIST_STATUS: "DRAFT" | "ACTIVE";
   BMS_VMMS_FLOW_F_ENABLED: boolean;
+  BMS_POST_TRIP_CHECKLIST_STATUS: "DRAFT" | "ACTIVE";
+  BMS_VMMS_FLOW_F2_ENABLED: boolean;
 };
 export function validateEnv(
   raw: Record<string, unknown>,
@@ -33,7 +35,8 @@ export function validateEnv(
       "AUTH_PUBLIC_URL",
     );
   const invalid: string[] = hostingIssues(raw, true, "bms", ["BOOKING_API_URL", "VMMS_INTERNAL_URL"]);
-  const flowFGatewayEnabled = String(raw.BMS_VMMS_FLOW_F_ENABLED) === "true";
+  const flowFGatewayEnabled =
+    String(raw.BMS_VMMS_FLOW_F_ENABLED) === "true" || String(raw.BMS_VMMS_FLOW_F2_ENABLED) === "true";
   for (const key of required)
     if (typeof raw[key] !== "string" || !(raw[key] as string).trim())
       invalid.push(key);
@@ -66,6 +69,12 @@ export function validateEnv(
   result.BMS_PRE_TRIP_CHECKLIST_STATUS = checklistStatus === "DRAFT" ? "DRAFT" : "ACTIVE";
   if (raw.BMS_VMMS_FLOW_F_ENABLED !== undefined && !["true", "false"].includes(String(raw.BMS_VMMS_FLOW_F_ENABLED)))
     invalid.push("BMS_VMMS_FLOW_F_ENABLED");
+  const postTripStatus = raw.BMS_POST_TRIP_CHECKLIST_STATUS;
+  if (postTripStatus !== undefined && postTripStatus !== "DRAFT" && postTripStatus !== "ACTIVE")
+    invalid.push("BMS_POST_TRIP_CHECKLIST_STATUS");
+  result.BMS_POST_TRIP_CHECKLIST_STATUS = postTripStatus === "DRAFT" ? "DRAFT" : "ACTIVE";
+  if (raw.BMS_VMMS_FLOW_F2_ENABLED !== undefined && !["true", "false"].includes(String(raw.BMS_VMMS_FLOW_F2_ENABLED)))
+    invalid.push("BMS_VMMS_FLOW_F2_ENABLED");
   if (flowFGatewayEnabled) {
     if (typeof raw.SUITE_GATEWAY_INTERNAL_URL !== "string" || !raw.SUITE_GATEWAY_INTERNAL_URL.trim()) {
       invalid.push("SUITE_GATEWAY_INTERNAL_URL");
@@ -82,6 +91,7 @@ export function validateEnv(
     }
   }
   result.BMS_VMMS_FLOW_F_ENABLED = String(raw.BMS_VMMS_FLOW_F_ENABLED) === "true";
+  result.BMS_VMMS_FLOW_F2_ENABLED = String(raw.BMS_VMMS_FLOW_F2_ENABLED) === "true";
   if (raw.BMS_VMMS_TRIP_ELIGIBILITY_ENABLED !== undefined && !["true", "false"].includes(String(raw.BMS_VMMS_TRIP_ELIGIBILITY_ENABLED)))
     invalid.push("BMS_VMMS_TRIP_ELIGIBILITY_ENABLED");
   if (raw.BMS_VMMS_SCHEDULE_FEED_ENABLED !== undefined && !["true", "false"].includes(String(raw.BMS_VMMS_SCHEDULE_FEED_ENABLED)))

@@ -35,6 +35,7 @@ function answers(passed = true) {
 
 function setup(options: {
   openHold?: boolean;
+  vehicleHold?: boolean;
   clearCount?: number;
   serviceDate?: string;
 } = {}) {
@@ -54,6 +55,7 @@ function setup(options: {
       findFirst: jest.fn().mockResolvedValue(options.openHold ? { id: 'ce846da2-538c-42d7-aa2f-87fd9e8300a9' } : null),
       updateMany: jest.fn().mockResolvedValue({ count: options.clearCount ?? 1 }),
     },
+    postTripVehicleHold: { findFirst: jest.fn().mockResolvedValue(options.vehicleHold ? { id: '5a1f0d36-5d6f-4a8c-8d6b-0c3f5b2d9e11' } : null) },
     dispatchAssignment: { findUnique: jest.fn().mockResolvedValue({ state: 'CONFIRMED', driverId: DRIVER_ID, vehicleId: VEHICLE_ID }) },
     dispatchJobOrder: { findUnique: jest.fn().mockResolvedValue({ state: 'ACTIVE' }) },
     notificationOutbox: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
@@ -68,6 +70,7 @@ function setup(options: {
       findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn(),
     },
+    postTripVehicleHold: { findFirst: jest.fn().mockResolvedValue(options.vehicleHold ? { id: '5a1f0d36-5d6f-4a8c-8d6b-0c3f5b2d9e11' } : null) },
     preTripVmmsOutbox: { findMany: jest.fn().mockResolvedValue([]) },
     preTripHoldReview: {
       findUnique: jest.fn().mockResolvedValue(null),
@@ -309,6 +312,28 @@ describe('PreTripService', () => {
     expect(result.duplicate).toBe(false);
     expect(result.trip).toMatchObject({ bookingUuid: BOOKING, inspectionId: PASS_ID, driverUserId: DRIVER_USER, vehicleId: VEHICLE_ID });
     expect(tx.preTripStart.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks a trip start while the assigned vehicle has an open post-trip hold (spec 0085)', async () => {
+    PRE_TRIP_CHECKLIST.status = 'ACTIVE';
+    const { service, tx } = setup({ vehicleHold: true });
+    tx.preTripInspection.findFirst.mockResolvedValue({
+      id: PASS_ID, bookingUuid: BOOKING, driverUserId: DRIVER_USER, driverId: DRIVER_ID, vehicleId: VEHICLE_ID, outcome: 'PASS',
+    });
+    await expect(service.start(BOOKING, { userId: DRIVER_USER, role: 'DRIVER' }, { inspectionId: PASS_ID })).rejects.toMatchObject({
+      response: { code: 'VEHICLE_ON_HOLD' },
+    });
+    expect(tx.postTripVehicleHold.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { vehicleId: VEHICLE_ID, status: 'OPEN' } }));
+    expect(tx.preTripStart.create).not.toHaveBeenCalled();
+  });
+
+  it('still accepts a pre-trip inspection while the vehicle has an open post-trip hold and reports the hold', async () => {
+    PRE_TRIP_CHECKLIST.status = 'ACTIVE';
+    const { service } = setup({ vehicleHold: true });
+    await expect(service.checklist(BOOKING, { userId: DRIVER_USER, role: 'DRIVER' })).resolves.toMatchObject({ vehicleHold: true });
+    await expect(
+      service.submit(BOOKING, { userId: DRIVER_USER, role: 'DRIVER' }, { inspectionId: INSPECTION_ID, checklistVersion: PRE_TRIP_CHECKLIST.version, attested: true, answers: answers(true) }),
+    ).resolves.toMatchObject({ duplicate: false });
   });
 
   it.each([-1, 1])('blocks a new trip start when the service date is not today (%s days)', async (offset) => {

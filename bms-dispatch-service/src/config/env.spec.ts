@@ -46,3 +46,29 @@ describe('validateEnv Flow F delivery flag', () => {
       .toThrow('Invalid environment names: SUITE_GATEWAY_INTERNAL_URL');
   });
 });
+
+describe('validateEnv Flow F.2 delivery flag and post-trip checklist (spec 0085)', () => {
+  it('defaults Flow F.2 delivery to disabled and the post-trip checklist to active', () => {
+    expect(validateEnv(validEnv).BMS_VMMS_FLOW_F2_ENABLED).toBe(false);
+    expect(validateEnv(validEnv).BMS_POST_TRIP_CHECKLIST_STATUS).toBe('ACTIVE');
+    expect(validateEnv({ ...validEnv, BMS_POST_TRIP_CHECKLIST_STATUS: 'DRAFT' }).BMS_POST_TRIP_CHECKLIST_STATUS).toBe('DRAFT');
+  });
+
+  it('requires an explicit true/false value and a gateway when enabled', () => {
+    expect(validateEnv({
+      ...validEnv, BMS_VMMS_FLOW_F2_ENABLED: 'true', SUITE_GATEWAY_INTERNAL_URL: 'http://suite-gateway:8080',
+    }).BMS_VMMS_FLOW_F2_ENABLED).toBe(true);
+    expect(() => validateEnv({ ...validEnv, BMS_VMMS_FLOW_F2_ENABLED: 'yes' }))
+      .toThrow('Invalid environment names: BMS_VMMS_FLOW_F2_ENABLED');
+    expect(() => validateEnv({ ...validEnv, BMS_VMMS_FLOW_F2_ENABLED: 'true' }))
+      .toThrow('Invalid environment names: SUITE_GATEWAY_INTERNAL_URL');
+    expect(() => validateEnv({ ...validEnv, BMS_POST_TRIP_CHECKLIST_STATUS: 'enabled' }))
+      .toThrow('Invalid environment names: BMS_POST_TRIP_CHECKLIST_STATUS');
+  });
+
+  it('keeps the F.1 and F.2 flags independent', () => {
+    const env = validateEnv({ ...validEnv, BMS_VMMS_FLOW_F2_ENABLED: 'true', SUITE_GATEWAY_INTERNAL_URL: 'http://suite-gateway:8080' });
+    expect(env.BMS_VMMS_FLOW_F2_ENABLED).toBe(true);
+    expect(env.BMS_VMMS_FLOW_F_ENABLED).toBe(false);
+  });
+});

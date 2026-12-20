@@ -71,9 +71,10 @@ export class PreTripService {
   async checklist(bookingUuid: string, actor: Actor) {
     const assignment = await this.assertAssignedDriver(bookingUuid, actor.userId);
     if (!assignment.driverId || !assignment.vehicleId) throw new ConflictException('A driver and vehicle must be assigned before inspection');
-    const [trip, openHold, latestInspection] = await Promise.all([
+    const [trip, openHold, vehicleHold, latestInspection] = await Promise.all([
       this.prisma.preTripStart.findUnique({ where: { bookingUuid }, select: { id: true } }),
       this.prisma.preTripHoldReview.findFirst({ where: { bookingUuid, status: 'OPEN' }, select: { id: true } }),
+      this.prisma.postTripVehicleHold.findFirst({ where: { vehicleId: assignment.vehicleId, status: 'OPEN' }, select: { id: true } }),
       this.prisma.preTripInspection.findFirst({
         where: {
           bookingUuid,
@@ -93,6 +94,8 @@ export class PreTripService {
       items: PRE_TRIP_CHECKLIST.items,
       tripStarted: Boolean(trip),
       openHold: Boolean(openHold),
+      // Spec bms/0085: an open post-trip hold on this vehicle blocks trip start; inspection stays allowed.
+      vehicleHold: Boolean(vehicleHold),
       latestInspection,
     };
   }
@@ -245,6 +248,9 @@ export class PreTripService {
         }
         if (await tx.preTripHoldReview.findFirst({ where: { bookingUuid, status: 'OPEN' } })) {
           throw new ConflictException({ code: 'TRIP_ON_HOLD', message: 'An Operations reviewer must clear the trip-readiness hold before departure.' });
+        }
+        if (await tx.postTripVehicleHold.findFirst({ where: { vehicleId: current.vehicleId!, status: 'OPEN' }, select: { id: true } })) {
+          throw new ConflictException({ code: 'VEHICLE_ON_HOLD', message: 'This vehicle has an open post-trip hold. An Operations reviewer must clear it after a passing pre-trip inspection.' });
         }
         const trip = await tx.preTripStart.create({
           data: { id: randomUUID(), bookingUuid, inspectionId: inspection.id, driverUserId: actor.userId, driverId: current.driverId!, vehicleId: current.vehicleId!, startedAt: new Date() },
