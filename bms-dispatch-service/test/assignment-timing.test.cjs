@@ -227,7 +227,7 @@ test('only authoritative fleet vehicles appear, with no sample-only vehicles or 
   assert.equal(rows[0].capacityKg, null);
 });
 
-test('trucks and crew only show as busy on the date they are booked', async () => {
+test('crew only show as busy on the date they are booked; a truck is Assigned from today onward once its crew is set', async () => {
   const vehicleId = '11111111-1111-4111-8111-111111111111';
   const driverId = '22222222-2222-4222-8222-222222222222';
   const helperId = '33333333-3333-4333-8333-333333333333';
@@ -237,7 +237,7 @@ test('trucks and crew only show as busy on the date they are booked', async () =
     const rows = [{ serviceDate, vehicleId, driverId, helperIds: [helperId], state: 'CONFIRMED' }];
     const prisma = {
       preTripStart: { findMany: async () => [] },
-      dispatchAssignment: { findMany: async ({ where }) => rows.filter((row) => !where.serviceDate || row.serviceDate === where.serviceDate) },
+      dispatchAssignment: { findMany: async ({ where }) => rows.filter((row) => !where.serviceDate || (where.serviceDate.gte ? row.serviceDate >= where.serviceDate.gte : row.serviceDate === where.serviceDate)) },
       helper: { findMany: async () => [{ id: helperId, userId: helperUser, isActive: true, crewStatus: 'Available' }] },
     };
     const provider = {
@@ -257,7 +257,8 @@ test('trucks and crew only show as busy on the date they are booked', async () =
   };
   assert.deepEqual(await run(today), { vehicle: true, driver: 'On Duty', helper: 'On Duty' });
   assert.deepEqual(await run('2020-01-01'), { vehicle: false, driver: 'Available', helper: 'Available' });
-  assert.deepEqual(await run('2099-12-31'), { vehicle: false, driver: 'Available', helper: 'Available' });
+  // Spec bms/0050 AC-24: crew assigned for a later day already makes the truck Assigned; the crew stay Available today.
+  assert.deepEqual(await run('2099-12-31'), { vehicle: true, driver: 'Available', helper: 'Available' });
 });
 
 // --- Permit bookings: truck, driver and helpers are locked once assigned ---

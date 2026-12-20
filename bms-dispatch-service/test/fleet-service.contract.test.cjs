@@ -68,7 +68,7 @@ function dependencies(provider, assignments = [assignment()], bookingRows = [boo
             .filter((row) => row.state === 'CONFIRMED' && row.vehicleId && row.serviceDate >= where.serviceDate.gte && onVehicle(row, where.vehicleId))
             .sort((a, b) => a.serviceDate.localeCompare(b.serviceDate) || String(a.dispatchTime).localeCompare(String(b.dispatchTime)));
         }
-        return select?.vehicleId ? [{ vehicleId }] : select?.driverId ? [{ driverId }] : [];
+        return select?.vehicleId ? [{ vehicleId, driverId, helperIds: [helperId] }] : select?.driverId ? [{ driverId }] : [];
       } },
       // SELECT DISTINCT ON (vehicle_id) ... WHERE service_date < today [AND vehicle_id = id]
       $queryRaw: async (strings, today, vehicleFilter) => {
