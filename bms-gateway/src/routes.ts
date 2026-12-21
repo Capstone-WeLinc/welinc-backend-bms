@@ -35,7 +35,7 @@ export function route(
   )
     return { owner: "dispatch", path, public: false };
   // The bell (spec bms/0021); booking owns the notifications
-  if (/^\/(booking|approvals|notifications)(\/|$)/.test(local))
+  if (/^\/(booking|approvals|notifications|help)(\/|$)/.test(local))
     return { owner: "booking", path: local, public: false };
   if (/^\/(dispatch|scheduling|job-order|crew-leave|crew-availability|crew-profile)(\/|$)/.test(local))
     return { owner: "dispatch", path: local, public: false };
