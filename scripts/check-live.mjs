@@ -106,7 +106,7 @@ try {
   if (fleet.status === 503) {
     assert.equal(fleet.json.code, "FLEET_UNAVAILABLE");
     console.log(
-      "ok local VMMS is unavailable; fleet requests fail closed with FLEET_UNAVAILABLE",
+      "ok local VMMMS is unavailable; fleet requests fail closed with FLEET_UNAVAILABLE",
     );
   } else {
     assert.equal(fleet.status, 200);

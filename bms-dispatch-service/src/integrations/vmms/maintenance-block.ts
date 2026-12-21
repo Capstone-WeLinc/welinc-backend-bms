@@ -32,7 +32,7 @@ export async function assertNoMaintenance(db: Db, vehicleId: string, date: strin
     throw new ConflictException({
       statusCode: 409,
       code: 'VEHICLE_MAINTENANCE_BLOCKED',
-      message: `Maintenance scheduled on this date (VMMS ${block.workOrderNumber}).`,
+      message: `Maintenance scheduled on this date (VMMMS ${block.workOrderNumber}).`,
     });
   }
   const pending = found.find((item) => item.state === 'PENDING');
@@ -40,14 +40,14 @@ export async function assertNoMaintenance(db: Db, vehicleId: string, date: strin
     throw new ConflictException({
       statusCode: 409,
       code: 'VEHICLE_MAINTENANCE_PENDING',
-      message: `This truck is blocked for maintenance on this date (VMMS ${pending.workOrderNumber}).`,
+      message: `This truck is blocked for maintenance on this date (VMMMS ${pending.workOrderNumber}).`,
     });
   }
   if (found.length) {
     throw new ConflictException({
       statusCode: 409,
       code: 'VEHICLE_ON_MAINTENANCE_HOLD',
-      message: 'Maintenance is being scheduled in VMMS for this date.',
+      message: 'Maintenance is being scheduled in VMMMS for this date.',
     });
   }
 }

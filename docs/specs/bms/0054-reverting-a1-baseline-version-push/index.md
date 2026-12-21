@@ -10,4 +10,4 @@ The revert PR changes repository code only. The already-running BMS dispatcher, 
 
 ## Excluded
 
-No VMMS or VRMS repositories, databases, or containers are changed.
+No VMMMS or VRMS repositories, databases, or containers are changed.

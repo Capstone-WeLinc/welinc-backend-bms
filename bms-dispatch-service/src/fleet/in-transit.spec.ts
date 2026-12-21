@@ -49,13 +49,13 @@ describe('In Transit vehicles', () => {
     expect(matchesAvailabilityQuery(base(true, true), parseAvailabilityQuery({ status: 'Assigned' }))).toBe(false);
   });
 
-  it('reads the VMMS IN_TRANSIT status as In Transit', () => {
+  it('reads the VMMMS IN_TRANSIT status as In Transit', () => {
     expect(displayVehicleStatus('IN_TRANSIT', false)).toBe('In Transit');
     expect(displayVehicleStatus('IN_TRANSIT', true)).toBe('In Transit');
     expect(displayVehicleStatus('In Transit', false)).toBe('In Transit');
   });
 
-  it('lists the open trips for VMMS (display only), without the finished ones', async () => {
+  it('lists the open trips for VMMMS (display only), without the finished ones', async () => {
     const answer = await make([{ bookingUuid: 'b1', vehicleId: 'moving' }, { bookingUuid: 'b2', vehicleId: 'busy' }], { b2: 'Completed' }).inTransitTrips();
     expect(answer.items).toEqual([{ vmmsVehicleId: 'moving', bookingNo: 'BN-b1', startedAt: '2026-12-20T01:00:00.000Z' }]);
   });

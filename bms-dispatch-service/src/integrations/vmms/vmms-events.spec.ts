@@ -11,7 +11,7 @@ import { FleetChangeDto, VehicleAvailabilityDto } from './vmms-events.dto';
 import { VmmsEventsService, bodyHash } from './vmms-events.service';
 import { VmmsIntegrationsController } from './vmms-integrations.controller';
 
-// Spec bms/0025: routes A2 and A3, the receivers for VMMS's truck status and fleet change messages.
+// Spec bms/0025: routes A2 and A3, the receivers for VMMMS's truck status and fleet change messages.
 
 const availability = (over: Partial<VehicleAvailabilityDto> = {}): VehicleAvailabilityDto => ({
   eventId: randomUUID(),
@@ -68,8 +68,8 @@ function setup() {
   return { prisma, fleet, flowA, service };
 }
 
-describe('VMMS message bodies', () => {
-  it('accepts what VMMS sends for route A2', () => {
+describe('VMMMS message bodies', () => {
+  it('accepts what VMMMS sends for route A2', () => {
     expect(errorsOf(VehicleAvailabilityDto, availability())).toEqual([]);
   });
 
@@ -85,7 +85,7 @@ describe('VMMS message bodies', () => {
     expect(errorsOf(VehicleAvailabilityDto, availability(over as never))).toContain(field);
   });
 
-  it('accepts any VMMS change type on route A3, so a new one is never refused for good', () => {
+  it('accepts any VMMMS change type on route A3, so a new one is never refused for good', () => {
     expect(errorsOf(FleetChangeDto, change({ changeType: 'VEHICLE_RENAMED_SOMEDAY' }))).toEqual([]);
     expect(errorsOf(FleetChangeDto, change({ entityType: 'GARAGE', changeType: 'GARAGE_DELETED' }))).toEqual([]);
   });
@@ -98,7 +98,7 @@ describe('VMMS message bodies', () => {
     expect(errorsOf(FleetChangeDto, change(over as never))).toContain(field);
   });
 
-  it('refuses a field VMMS never sends', () => {
+  it('refuses a field VMMMS never sends', () => {
     expect(errorsOf(FleetChangeDto, { ...change(), extra: 1 })).toContain('extra');
   });
 });
@@ -144,7 +144,7 @@ describe('VmmsEventsService', () => {
   });
 
   describe('route A3, fleet change', () => {
-    it('keeps the receipt and drops the cached fleet lists, so the next read goes to VMMS', async () => {
+    it('keeps the receipt and drops the cached fleet lists, so the next read goes to VMMMS', async () => {
       const { prisma, fleet, flowA, service } = setup();
       const dto = change();
       await expect(service.fleetChange(dto)).resolves.toEqual({ eventId: dto.eventId, duplicate: false });
@@ -213,7 +213,7 @@ describe('VmmsIntegrationsController', () => {
     it.each([
       ['vehicleAvailability', 'fleet.availability.write'],
       ['fleetChange', 'fleet.change.write'],
-    ] as const)('%s lets VMMS in and refuses every other caller', async (handler, scope) => {
+    ] as const)('%s lets VMMMS in and refuses every other caller', async (handler, scope) => {
       expect(await call(handler, await token('vmms', scope))).toBe('allowed');
       expect(await call(handler, await token('vrms', scope))).toBe('403 FORBIDDEN');
       expect(await call(handler, await token('vmms', 'fleet.read'))).toBe('403 FORBIDDEN');

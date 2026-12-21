@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { assertNoMaintenance } from './maintenance-block';
 import { fromVmms, isFeedSchedule, ScheduleFeedService, type FeedSchedule } from './schedule-feed.service';
 
-// Spec bms/0072: the VMMS schedule feed, acknowledgment and resolution.
+// Spec bms/0072: the VMMMS schedule feed, acknowledgment and resolution.
 type Row = Record<string, any>;
 const matches = (row: Row, where: Row): boolean => Object.entries(where).every(([key, want]) => {
   if (key === 'OR') return (want as Row[]).some((item) => matches(row, item));
@@ -49,7 +49,7 @@ const item = (over: Partial<FeedSchedule> = {}): FeedSchedule => ({
 });
 const blocked = (db: any, day: string) => assertNoMaintenance(db, truck, day).then(() => null, (error) => error.response.code);
 
-describe('VMMS schedule feed', () => {
+describe('VMMMS schedule feed', () => {
   it('blocks and checks the trips at once, and only once per version', async () => {
     const { service, rows, db, flowA } = setup();
     await service.apply(item());
@@ -84,7 +84,7 @@ describe('VMMS schedule feed', () => {
     expect((await service.reviews()).items).toEqual([]);
   });
 
-  it('reads a VMMS item as a one-day block, and a closed or deleted one as cancelled', () => {
+  it('reads a VMMMS item as a one-day block, and a closed or deleted one as cancelled', () => {
     const raw = { scheduleId: 'S1', version: 1, vehicleId: truck, vehiclePlate: 'NBC 1234', workOrderNumber: 'WO-1', serviceDate: '2099-01-10', status: 'UPCOMING', deletedAt: null };
     expect(fromVmms(raw)).toEqual(item({ endDate: '2099-01-10' }));
     expect(fromVmms({ ...raw, status: 'COMPLETED' })?.status).toBe('CANCELLED');
@@ -111,7 +111,7 @@ describe('VMMS schedule feed', () => {
     expect(await blocked(db, '2099-01-10')).toBeNull();
   });
 
-  it('keeps blocks when VMMS cannot be read, and skips malformed items', async () => {
+  it('keeps blocks when VMMMS cannot be read, and skips malformed items', async () => {
     const { service, fleet, db, rows } = setup();
     await service.apply(item());
     fleet.maintenanceSchedules.mockRejectedValueOnce(new Error('down'));

@@ -11,7 +11,7 @@ const vehicle = {
   garageId: "g1",
   updatedAt: "2026-12-03T00:00:00.000Z",
 };
-describe("VMMS fleet consumer", () => {
+describe("VMMMS fleet consumer", () => {
   let fetchMock: jest.SpyInstance;
   let fleet: VmmsFleetProvider;
   let lifecycleLookup: jest.Mock;
@@ -61,7 +61,7 @@ describe("VMMS fleet consumer", () => {
     await fleet.vehicles();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
-  it("takes a maintenance truck's expected return date from VMMS (spec bms/0077)", async () => {
+  it("takes a maintenance truck's expected return date from VMMMS (spec bms/0077)", async () => {
     fetchMock.mockImplementation(async (input) => new Response(JSON.stringify(
       String(input).endsWith("/garages")
         ? { garages: [] }
@@ -69,7 +69,7 @@ describe("VMMS fleet consumer", () => {
     ), { status: 200 }));
     await expect(fleet.vehicles()).resolves.toMatchObject([{ expectedBackAt: "2026-12-20" }]);
   });
-  it("takes a maintenance truck's reason, start day and remarks from VMMS (spec _root/0020)", async () => {
+  it("takes a maintenance truck's reason, start day and remarks from VMMMS (spec _root/0020)", async () => {
     fetchMock.mockImplementation(async (input) => new Response(JSON.stringify(
       String(input).endsWith("/garages")
         ? { garages: [] }
@@ -89,7 +89,7 @@ describe("VMMS fleet consumer", () => {
     );
     await expect(fleet.assignmentResources("v1", "d1")).rejects.toMatchObject({
       status: 409,
-      response: { code: "VEHICLE_UNAVAILABLE", message: "Vehicle is under maintenance in VMMS" },
+      response: { code: "VEHICLE_UNAVAILABLE", message: "Vehicle is under maintenance in VMMMS" },
     });
     expect(String(fetchMock.mock.calls.at(-1)?.[0])).toBe(
       "http://vmms/vmms/fleet/vehicles/v1",
@@ -111,15 +111,15 @@ describe("VMMS fleet consumer", () => {
     await expect(fleet.vehicles()).resolves.toMatchObject([{ status: "UNDER_REPAIR" }]);
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
-  it("accepts version 0, a truck whose status never changed in VMMS", async () => {
+  it("accepts version 0, a truck whose status never changed in VMMMS", async () => {
     fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
       vehicles: [{ ...vehicle, availabilityVersion: 0 }],
     }), { status: 200 }));
     await expect(fleet.freshFleetSnapshot()).resolves.toMatchObject([{ availabilityVersion: 0 }]);
   });
   it.each([
-    ["VEHICLE_DEACTIVATED", "Vehicle was deactivated in VMMS"],
-    ["VEHICLE_DELETED", "Vehicle was deleted from VMMS"],
+    ["VEHICLE_DEACTIVATED", "Vehicle was deactivated in VMMMS"],
+    ["VEHICLE_DELETED", "Vehicle was deleted from VMMMS"],
   ] as const)("uses a remembered %s lifecycle event to explain an inactive truck", async (changeType, message) => {
     lifecycleLookup.mockResolvedValue({ changeType });
     fetchMock.mockResolvedValueOnce(new Response("{}", { status: 404 }));
@@ -128,7 +128,7 @@ describe("VMMS fleet consumer", () => {
       response: { code: "VEHICLE_UNAVAILABLE", message },
     });
   });
-  it("fails closed on VMMS outages and missing vehicles", async () => {
+  it("fails closed on VMMMS outages and missing vehicles", async () => {
     fetchMock.mockRejectedValueOnce(new Error("offline"));
     await expect(fleet.vehicles()).rejects.toMatchObject({
       status: 503,
@@ -142,7 +142,7 @@ describe("VMMS fleet consumer", () => {
       response: { code: "VEHICLE_UNAVAILABLE" },
     });
   });
-  describe("the last list while VMMS is offline (spec bms/0026)", () => {
+  describe("the last list while VMMMS is offline (spec bms/0026)", () => {
     const offline = () => fetchMock.mockRejectedValue(new Error("offline"));
     const online = () =>
       fetchMock.mockImplementation(
@@ -164,7 +164,7 @@ describe("VMMS fleet consumer", () => {
       expect(fleet.fleetSource().updatedAt).toEqual(expect.any(String));
     });
 
-    it("shows the last list when VMMS goes down, with the time VMMS last answered", async () => {
+    it("shows the last list when VMMMS goes down, with the time VMMMS last answered", async () => {
       await fleet.vehicles();
       const { updatedAt } = fleet.fleetSource();
       fleet.forgetCached();
@@ -184,7 +184,7 @@ describe("VMMS fleet consumer", () => {
       });
     });
 
-    it("waits 10 s before asking a down VMMS again, then reports fresh once it's back", async () => {
+    it("waits 10 s before asking a down VMMMS again, then reports fresh once it's back", async () => {
       const now = jest.spyOn(Date, "now");
       now.mockReturnValue(1_000_000);
       await fleet.vehicles();
@@ -200,7 +200,7 @@ describe("VMMS fleet consumer", () => {
       expect(fleet.fleetSource()).toMatchObject({ offline: false });
     });
 
-    it("answers 503 when VMMS is down and BMS has no list yet", async () => {
+    it("answers 503 when VMMMS is down and BMS has no list yet", async () => {
       offline();
       await expect(fleet.vehicles()).rejects.toMatchObject({ status: 503 });
       expect(fleet.fleetSource()).toEqual({ offline: false, updatedAt: null });

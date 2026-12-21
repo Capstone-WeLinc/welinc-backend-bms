@@ -1,6 +1,6 @@
 import { IsIn, IsInt, IsISO8601, IsString, IsUUID, Max, MaxLength, Min, MinLength } from 'class-validator';
 
-// Spec bms/0025: the two messages VMMS sends BMS, exactly as VMMS's senders build them
+// Spec bms/0025: the two messages VMMMS sends BMS, exactly as VMMMS's senders build them
 // (welinc-backend-vmms bms-availability.service.ts and bms-fleet-changes.service.ts).
 
 export const VEHICLE_STATUSES = ['AVAILABLE', 'UNDER_REPAIR', 'UNDER_MAINTENANCE'] as const;
@@ -11,7 +11,7 @@ export class VehicleAvailabilityDto {
   @IsUUID()
   eventId!: string;
 
-  // VMMS vehicles.availabilityVersion: keep the highest, ignore lower
+  // VMMMS vehicles.availabilityVersion: keep the highest, ignore lower
   @IsInt()
   @Min(1)
   @Max(2_147_483_647)
@@ -43,8 +43,8 @@ export class FleetChangeDto {
   @IsUUID()
   entityId!: string;
 
-  // Any VMMS value (VEHICLE_CREATED, VEHICLE_DEACTIVATED, GARAGE_UPDATED, …). Not limited to
-  // today's list, so a new VMMS change type is never refused for good (VRMS does the same).
+  // Any VMMMS value (VEHICLE_CREATED, VEHICLE_DEACTIVATED, GARAGE_UPDATED, …). Not limited to
+  // today's list, so a new VMMMS change type is never refused for good (VRMS does the same).
   @IsString()
   @MinLength(1)
   @MaxLength(60)

@@ -24,7 +24,7 @@ const asConflict = (item: VmmsMaintenanceHold, start: string) => ({
   status: item.state === 'CONFIRMED' ? `MAINTENANCE ${item.workOrderNumber}` : 'MAINTENANCE HOLD',
 });
 
-/** Spec bms/0072: routes B1 to B5, maintenance dates with VMMS. */
+/** Spec bms/0072: routes B1 to B5, maintenance dates with VMMMS. */
 @Injectable()
 export class MaintenanceService {
   constructor(private readonly prisma: PrismaService, private readonly repairs: VrmsRepairsService, private readonly flowA: VmmsFlowAService) {}

@@ -90,7 +90,7 @@ export class PreTripVmmsOutboxService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     if (!this.enabled) {
-      this.logger.log('Flow F VMMS delivery is disabled; outbox candidates remain blocked');
+      this.logger.log('Flow F VMMMS delivery is disabled; outbox candidates remain blocked');
       return;
     }
     this.timer = setInterval(() => void this.flush(), FLOW_F_FLUSH_MS);
@@ -104,7 +104,7 @@ export class PreTripVmmsOutboxService implements OnModuleInit, OnModuleDestroy {
 
   async retryFailed(bookingUuid: string, inspectionId: string) {
     if (!UUID.test(bookingUuid) || !UUID.test(inspectionId)) throw new BadRequestException('bookingUuid and inspectionId must be UUIDs');
-    if (!this.enabled) throw new ConflictException('Flow F VMMS delivery is disabled');
+    if (!this.enabled) throw new ConflictException('Flow F VMMMS delivery is disabled');
     const inspection = await this.prisma.preTripInspection.findFirst({
       where: { id: inspectionId, bookingUuid, outcome: 'FAIL' },
       select: { id: true },
@@ -123,7 +123,7 @@ export class PreTripVmmsOutboxService implements OnModuleInit, OnModuleDestroy {
         blockReason: null,
       },
     });
-    if (!reset.count) throw new ConflictException('Only a failed VMMS handoff can be retried');
+    if (!reset.count) throw new ConflictException('Only a failed VMMMS handoff can be retried');
     await this.flush();
     return this.prisma.preTripVmmsOutbox.findUnique({ where: { inspectionId } });
   }
@@ -162,7 +162,7 @@ export class PreTripVmmsOutboxService implements OnModuleInit, OnModuleDestroy {
         RETURNING event_id, payload, attempts, first_tried_at`;
       for (const row of claimed) await this.deliver(row, now);
     } catch (error) {
-      this.logger.warn(`Flow F VMMS outbox could not be flushed: ${error instanceof Error ? error.message : 'unknown error'}`);
+      this.logger.warn(`Flow F VMMMS outbox could not be flushed: ${error instanceof Error ? error.message : 'unknown error'}`);
     } finally {
       this.flushing = false;
     }

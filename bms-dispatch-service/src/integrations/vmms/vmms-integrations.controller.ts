@@ -8,7 +8,7 @@ import { MaintenanceService } from './maintenance.service';
 import { FleetService } from '../../fleet/fleet.service';
 
 /**
- * Spec bms/0025: the routes VMMS calls, reached through the BMS gateway at
+ * Spec bms/0025: the routes VMMMS calls, reached through the BMS gateway at
  * /bms/integrations/vmms/*. The gateway doesn't check people here, so every route must carry
  * `@ServiceRoute(scope, 'vmms')`: a service token from client `vmms` with the route's scope.
  */
@@ -16,7 +16,7 @@ import { FleetService } from '../../fleet/fleet.service';
 export class VmmsIntegrationsController {
   constructor(private readonly events: VmmsEventsService, private readonly maintenance: MaintenanceService, private readonly fleet: FleetService) {}
 
-  /** Route A5 (spec bms/0050 AC-22): trucks on a started trip right now; VMMS shows them as In Transit and does nothing else. */
+  /** Route A5 (spec bms/0050 AC-22): trucks on a started trip right now; VMMMS shows them as In Transit and does nothing else. */
   @ServiceRoute('fleet.in-transit.read', 'vmms')
   @Get('fleet/in-transit')
   @Header('Cache-Control', 'no-store')
@@ -77,7 +77,7 @@ export class VmmsIntegrationsController {
     return this.maintenance.release(holdId);
   }
 
-  /** Route A2: a truck's status changed in VMMS. */
+  /** Route A2: a truck's status changed in VMMMS. */
   @ServiceRoute('fleet.availability.write', 'vmms')
   @Post('vehicle-availability')
   @HttpCode(202)
@@ -86,7 +86,7 @@ export class VmmsIntegrationsController {
     return this.events.vehicleAvailability(dto);
   }
 
-  /** Route A3: a truck or garage was added, changed, moved, deactivated or deleted in VMMS. */
+  /** Route A3: a truck or garage was added, changed, moved, deactivated or deleted in VMMMS. */
   @ServiceRoute('fleet.change.write', 'vmms')
   @Post('fleet-changes')
   @HttpCode(202)

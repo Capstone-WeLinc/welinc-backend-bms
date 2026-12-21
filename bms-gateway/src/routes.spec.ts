@@ -47,7 +47,7 @@ describe("BMS route ownership", () => {
     // The old browser-side feeds are gone
     expect(route("/bms/integrations/welinc/notifications")).toBeNull();
   });
-  it("sends VMMS's service calls to dispatch, which checks their token (spec bms/0025)", () => {
+  it("sends VMMMS's service calls to dispatch, which checks their token (spec bms/0025)", () => {
     expect(route("/bms/integrations/vmms/vehicle-availability")).toEqual({
       owner: "dispatch",
       path: "/integrations/vmms/vehicle-availability",

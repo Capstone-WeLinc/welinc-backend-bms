@@ -199,7 +199,7 @@ export class TeamJobOrdersService {
   }
 
   /**
-   * Driver, helper and vehicle names for the cards. They come from Auth and VMMS; if either is down
+   * Driver, helper and vehicle names for the cards. They come from Auth and VMMMS; if either is down
    * the cards still load with placeholder names rather than failing the phone's whole sync.
    */
   private async names(): Promise<TeamNames> {

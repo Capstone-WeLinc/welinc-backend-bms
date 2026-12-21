@@ -129,7 +129,7 @@ describe('Flow D odometer outbox', () => {
     await expect(disabled.retryFailed(BOOKING)).rejects.toThrow(ConflictException);
   });
 
-  it('accepts the VMMS maximum odometer and blocks values above it', async () => {
+  it('accepts the VMMMS maximum odometer and blocks values above it', async () => {
     const atLimit = createService(true);
     await atLimit.service.createForFinalization(
       atLimit.tx as never,

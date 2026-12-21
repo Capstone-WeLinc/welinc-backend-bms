@@ -50,7 +50,7 @@ describe('TripEligibilityService', () => {
     await expect(make().service.assertEligible(booking, 'v1', '08:30')).rejects.toMatchObject({ status: 503 });
   });
 
-  it('blocks when the driving time cannot be worked out, without calling VMMS', async () => {
+  it('blocks when the driving time cannot be worked out, without calling VMMMS', async () => {
     const send = answer({ vehicleId: 'v1', eligible: true });
     const { service } = make({ route: jest.fn().mockRejectedValue(new Error('no route')) });
     await expect(service.assertEligible(booking, 'v1', '08:30')).rejects.toMatchObject({ status: 503 });

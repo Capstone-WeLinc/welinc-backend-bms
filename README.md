@@ -9,7 +9,7 @@ stack. See the [BMS setup guide](../docs/context/bms/setup.md) and
 |---|---|---|
 | `bms-gateway` | 3020 | NestJS session host, explicit routing, streamed bodies, work activity |
 | `bms-booking-service` | 3021 | Booking, approvals, catalogs, signed webhook, public tracking |
-| `bms-dispatch-service` | 3022 | Assignments, local crew and dispatch profiles, VMMS fleet consumer |
+| `bms-dispatch-service` | 3022 | Assignments, local crew and dispatch profiles, VMMMS fleet consumer |
 | `bms-completion-service` | 3023 | Work outcomes, collections, refunds, daily sales |
 | `bms-analytics-projection` | 3024 | Projects BMS service APIs into the separate analytics database |
 
@@ -28,8 +28,8 @@ The separate analytics API uses its own `bms-analytics` identity and environment
 
 Booking, dispatch, completion and analytics each own a PostgreSQL database.
 There are no auth or fleet database connections. Dispatch owns drivers, helpers
-and `vehicle_dispatch_profiles`; VMMS owns vehicles and garages. An unavailable
-VMMS returns `503 FLEET_UNAVAILABLE`; assignment rechecks each vehicle and returns
+and `vehicle_dispatch_profiles`; VMMMS owns vehicles and garages. An unavailable
+VMMMS returns `503 FLEET_UNAVAILABLE`; assignment rechecks each vehicle and returns
 `409 VEHICLE_UNAVAILABLE` when it cannot be used. Never substitute demo trucks.
 
 Seeds preserve existing work and edited crew profiles. The people manifests are
@@ -46,7 +46,7 @@ all five subprocesses. Alternatively run `npm ci`, `npm run build` and
 dispatch and completion folders. Gateway uses `npm test` for its full
 verifier/session/proxy suite. Booking also has webhook/tracking tests
 (`npx jest --runInBand`). Dispatch has the existing workflow suite (`npm test`)
-and VMMS consumer tests (`npx jest --runInBand`). The projection supports
+and VMMMS consumer tests (`npx jest --runInBand`). The projection supports
 `npm run once` inside its configured container.
 
 From this folder, `npm run test:live` checks live BMS routes and suite crew links
@@ -65,7 +65,7 @@ timers, images, staging jobs and provider-key delivery.
 After migrations, `npm run seed` in each service is the demo seed (spec
 [bms/0030](../docs/specs/bms/0030-year-of-demo-bookings/index.md)), run in this
 order: booking, dispatch, completion, analytics. Booking adds its catalogs and
-plans at least 300 realistic bookings over a year on the real VMMS fleet, aiming
+plans at least 300 realistic bookings over a year on the real VMMMS fleet, aiming
 for about one job per bookable truck per working day and two weeks ahead. It
 fills additional available truck-days only when needed to meet the 300-booking
 minimum, without exceeding each day's fleet capacity. Customer names, Philippine

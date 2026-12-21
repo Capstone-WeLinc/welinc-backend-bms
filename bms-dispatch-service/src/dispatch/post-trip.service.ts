@@ -8,7 +8,7 @@ import { POST_TRIP_CHECKLIST, POST_TRIP_SEVERITY_BY_VERSION } from './post-trip-
 import { FLOW_F2_DISABLED_REASON } from '../integrations/vmms/post-trip-vmms-outbox.service';
 
 // Spec bms/0085: a Driver post-trip inspection for a trip with a recorded start, a vehicle-level hold on
-// failure that blocks the next trip start, and a failed-only outbox event for VMMS Operations review.
+// failure that blocks the next trip start, and a failed-only outbox event for VMMMS Operations review.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 

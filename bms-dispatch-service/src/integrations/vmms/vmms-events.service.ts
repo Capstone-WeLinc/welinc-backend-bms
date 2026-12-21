@@ -21,9 +21,9 @@ const eventIdReused = () =>
   });
 
 /**
- * Spec bms/0025: what BMS does with VMMS's messages (routes A2 and A3 in the workspace repo's
+ * Spec bms/0025: what BMS does with VMMMS's messages (routes A2 and A3 in the workspace repo's
  * docs/integration/bms-vmms-integration.md). Each message is kept once by its eventId. BMS keeps
- * no copy of VMMS's trucks, so "read it fresh" means dropping the cached lists.
+ * no copy of VMMMS's trucks, so "read it fresh" means dropping the cached lists.
  */
 @Injectable()
 export class VmmsEventsService {
@@ -51,7 +51,7 @@ export class VmmsEventsService {
     await this.flowA.syncAffectedBookingStatuses();
     if (!answer.duplicate) {
       this.fleet.forgetCached();
-      this.logger.log(`VMMS ${dto.changeType} ${dto.entityType} ${dto.entityId}: the next fleet read goes to VMMS`);
+      this.logger.log(`VMMMS ${dto.changeType} ${dto.entityType} ${dto.entityId}: the next fleet read goes to VMMMS`);
     }
     return answer;
   }

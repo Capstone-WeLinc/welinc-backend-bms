@@ -56,11 +56,11 @@ function manilaDate(value: Date) {
 
 function unavailableReason(changeType: string | undefined, status: string | undefined, plate: string | undefined) {
   const truck = plate ? `Truck ${plate}` : 'Truck';
-  if (changeType === 'VEHICLE_DEACTIVATED') return `${truck} was deactivated in VMMS.`;
-  if (changeType === 'VEHICLE_DELETED') return `${truck} was deleted from VMMS.`;
-  if (changeType === GENERIC_MISSING_CHANGE) return `${truck} is no longer available in VMMS.`;
-  if (status === 'UNDER_REPAIR') return `${truck} is under repair in VMMS.`;
-  return `${truck} is under maintenance in VMMS.`;
+  if (changeType === 'VEHICLE_DEACTIVATED') return `${truck} was deactivated in VMMMS.`;
+  if (changeType === 'VEHICLE_DELETED') return `${truck} was deleted from VMMMS.`;
+  if (changeType === GENERIC_MISSING_CHANGE) return `${truck} is no longer available in VMMMS.`;
+  if (status === 'UNDER_REPAIR') return `${truck} is under repair in VMMMS.`;
+  return `${truck} is under maintenance in VMMMS.`;
 }
 
 @Injectable()
@@ -138,7 +138,7 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
   async reconcileFleet(source: 'startup' | 'poll' | 'daily') {
     const now = new Date();
     const today = manilaToday(now);
-    // Previously recorded impacts can still be synchronized when the VMMS fleet read is down.
+    // Previously recorded impacts can still be synchronized when the VMMMS fleet read is down.
     await this.syncAffectedBookingStatuses();
     let snapshot: FleetVehicleSnapshot[];
     try {
@@ -279,7 +279,7 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
 
   private async acquireEventLock(tx: Prisma.TransactionClient) {
     if (!(await this.acquireLock(tx))) {
-      throw new ServiceUnavailableException('VMMS fleet reconciliation is busy; retry this event');
+      throw new ServiceUnavailableException('VMMMS fleet reconciliation is busy; retry this event');
     }
   }
 
@@ -417,7 +417,7 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async recordFailure(error: unknown, attemptedAt: Date) {
-    const message = (error instanceof Error ? error.message : 'Unknown VMMS reconciliation error').slice(0, 1000);
+    const message = (error instanceof Error ? error.message : 'Unknown VMMMS reconciliation error').slice(0, 1000);
     try {
       await this.prisma.vmmsReconciliationState.upsert({
         where: { id: STATE_ID },
@@ -425,11 +425,11 @@ export class VmmsFlowAService implements OnModuleInit, OnModuleDestroy {
         update: { lastAttemptAt: attemptedAt, lastError: message },
       });
     } catch (stateError) {
-      this.logger.error(`Could not record VMMS reconciliation failure: ${stateError instanceof Error ? stateError.message : 'unknown error'}`);
+      this.logger.error(`Could not record VMMMS reconciliation failure: ${stateError instanceof Error ? stateError.message : 'unknown error'}`);
     }
   }
 
   private logFailure(source: string, error: unknown) {
-    this.logger.error(`VMMS ${source} catch-up failed: ${error instanceof Error ? error.message : 'unknown error'}`);
+    this.logger.error(`VMMMS ${source} catch-up failed: ${error instanceof Error ? error.message : 'unknown error'}`);
   }
 }

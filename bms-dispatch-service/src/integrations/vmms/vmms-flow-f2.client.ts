@@ -21,7 +21,7 @@ export class VmmsFlowF2Client {
     @Inject(ASSERTION_SIGNER) signer: AssertionSigner,
   ) {
     this.gateway = (config.get<string>('SUITE_GATEWAY_INTERNAL_URL') ?? '').replace(/\/+$/, '');
-    if (!this.gateway) this.logger.warn('SUITE_GATEWAY_INTERNAL_URL is not set: BMS cannot reach VMMS');
+    if (!this.gateway) this.logger.warn('SUITE_GATEWAY_INTERNAL_URL is not set: BMS cannot reach VMMMS');
     this.tokens = new ServiceTokenClient({
       tokenUrl: `${verify.internalUrl}/auth/token`,
       signer,

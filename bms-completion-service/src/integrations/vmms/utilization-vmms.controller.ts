@@ -21,7 +21,7 @@ export class UtilizationVmmsController {
     const vmmsVehicleId = String(body?.vmmsVehicleId ?? '');
     const periodStart = String(body?.periodStart ?? '');
     const periodEnd = String(body?.periodEnd ?? '');
-    if (!UUID.test(vmmsVehicleId)) throw new BadRequestException('Invalid VMMS vehicle ID');
+    if (!UUID.test(vmmsVehicleId)) throw new BadRequestException('Invalid VMMMS vehicle ID');
     if (!validMonthlyPeriod(periodStart, periodEnd)) {
       throw new BadRequestException('Flow E periods must be complete Manila calendar months');
     }

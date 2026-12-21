@@ -98,7 +98,7 @@ describe('post-trip checklist', () => {
 describe('PostTripService.submit', () => {
   afterEach(() => { POST_TRIP_CHECKLIST.status = 'ACTIVE'; });
 
-  it('keeps an all-pass inspection in BMS with no hold and no VMMS event', async () => {
+  it('keeps an all-pass inspection in BMS with no hold and no VMMMS event', async () => {
     const { service, tx } = setup();
     const result = await service.submit(BOOKING, ACTOR, submission());
     expect(result.duplicate).toBe(false);
@@ -230,7 +230,7 @@ describe('PostTripService.clearHold', () => {
 });
 
 describe('PostTripService.review', () => {
-  it('lists open vehicle holds with failed items and the clearing inspection, plus the VMMS handoff status', async () => {
+  it('lists open vehicle holds with failed items and the clearing inspection, plus the VMMMS handoff status', async () => {
     const { service, prisma } = setup();
     const failed = { id: INSPECTION_ID, answers: answers(['TIRES_VISIBLE_CONDITION']), outcome: 'FAIL', tripId: TRIP_ID, vehicleId: VEHICLE_ID, driverUserId: DRIVER_USER, checklistVersion: 'bms-posttrip-v1', completedAt: new Date('2026-12-20T10:00:00Z') };
     prisma.postTripInspection.findFirst.mockResolvedValue(failed);
