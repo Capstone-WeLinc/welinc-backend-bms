@@ -293,6 +293,17 @@ model NotificationMute {
   @@map("notification_mutes")
 }
 
+// Spec bms/0089: what each person has dismissed or seen of the first time help. No row means nothing yet.
+model HelpProgress {
+  userId             String    @id @map("user_id") @db.Uuid
+  welcomeDismissedAt DateTime? @map("welcome_dismissed_at") @db.Timestamptz(6)
+  stepsDone          String[]  @default([]) @map("steps_done") @db.VarChar(30)
+  tipsSeen           String[]  @default([]) @map("tips_seen") @db.VarChar(30)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("help_progress")
+}
+
 // Customer emails wait here and are sent by a timer, retried with a growing wait on failure
 // (spec bms/0021). The content is rendered when queued, so a later edit can't change what was said.
 model CustomerEmail {

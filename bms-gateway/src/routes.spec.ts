@@ -40,6 +40,10 @@ describe("BMS route ownership", () => {
     expect(route("/bms/crew-leave-x")).toBeNull();
     expect(route("/bms/internal/dispatch/crew-leave")).toBeNull();
   });
+  it("sends the first time help to booking (spec bms/0089)", () => {
+    expect(route("/bms/help")).toEqual({ owner: "booking", path: "/help", public: false });
+    expect(route("/bms/helpers")).toBeNull();
+  });
   it("sends the bell to booking and keeps its internal delivery route private (spec bms/0021)", () => {
     expect(route("/bms/notifications")).toEqual({ owner: "booking", path: "/notifications", public: false });
     expect(route("/bms/notifications/abc/read")).toEqual({ owner: "booking", path: "/notifications/abc/read", public: false });

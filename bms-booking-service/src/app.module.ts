@@ -19,10 +19,12 @@ import { WelincWebhookService } from './webhook/welinc-webhook.service';
 import { AuditController, AuditProvider } from './audit';
 import { InternalNotificationsController, NotificationsController } from './notifications/notifications.controller';
 import { NotificationsService } from './notifications/notifications.service';
+import { HelpController } from './help/help.controller';
+import { HelpService } from './help/help.service';
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true, validate: raw => validateEnv({ ...raw, BMS_BOOKING_HOST: 'true' }) }), BmsAuthModule],
-  controllers: [HealthController, BookingController, ApprovalsController, InternalBookingController, CatalogController, WelincWebhookController, AuditController, NotificationsController, InternalNotificationsController],
-  providers: [PrismaService, BookingAuthGuard, BookingService, ApprovalsService, CustomerNotificationService, BookingRouteService, CatalogService, WelincWebhookService, NotificationsService, AuditProvider],
+  controllers: [HealthController, BookingController, ApprovalsController, InternalBookingController, CatalogController, WelincWebhookController, AuditController, NotificationsController, InternalNotificationsController, HelpController],
+  providers: [PrismaService, BookingAuthGuard, BookingService, ApprovalsService, CustomerNotificationService, BookingRouteService, CatalogService, WelincWebhookService, NotificationsService, HelpService, AuditProvider],
 })
 export class AppModule {}
