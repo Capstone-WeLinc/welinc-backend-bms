@@ -47,7 +47,7 @@ export class DispatchClient {
     } catch { throw new ServiceUnavailableException('Dispatch assignment check unavailable'); }
   }
 
-  /** The existing VMMS-sourced vehicle ID on a confirmed dispatch assignment, if any. */
+  /** The existing VMMMS-sourced vehicle ID on a confirmed dispatch assignment, if any. */
   async assignedVehicleId(bookingUuid: string): Promise<string | null> {
     const key = process.env.BMS_INTERNAL_SERVICE_KEY;
     if (!key || key.length < 32) throw new ServiceUnavailableException('Internal service identity is not configured');

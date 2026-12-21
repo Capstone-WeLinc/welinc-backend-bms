@@ -7,7 +7,7 @@ import { loginCookieName } from './cookies';
 import { SessionController } from './session.controller';
 import type { SessionConfig } from './session.config';
 
-// covers: suite spec 0014 AC-3 (the APP_NOT_ALLOWED handling the VMMS and BMS copies inherit)
+// covers: suite spec 0014 AC-3 (the APP_NOT_ALLOWED handling the VMMMS and BMS copies inherit)
 
 const CONFIG = {
   webAppUrl: 'http://localhost:8001',

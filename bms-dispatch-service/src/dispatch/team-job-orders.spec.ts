@@ -136,7 +136,7 @@ describe('TeamJobOrdersService.mine', () => {
     expect(await setup().mine('not-a-uuid')).toEqual({ jobOrders: [] });
   });
 
-  it('still returns the cards with placeholder names when Auth or VMMS is down', async () => {
+  it('still returns the cards with placeholder names when Auth or VMMMS is down', async () => {
     const { jobOrders } = await setup({ fleetDown: true }).mine(DRIVER_USER);
     expect(jobOrders[0]).toMatchObject({ driverName: 'Assigned driver', helperNames: ['Assigned helper'], vehicle: 'ABC 123' });
   });

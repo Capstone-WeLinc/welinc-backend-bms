@@ -148,7 +148,7 @@ function harness(input: {
 
 const uuid = () => randomUUID();
 
-describe('VMMS Flow A reconciliation', () => {
+describe('VMMMS Flow A reconciliation', () => {
   const today = todayInManila();
   const repairTruck = uuid();
   const availableTruck = uuid();
@@ -178,8 +178,8 @@ describe('VMMS Flow A reconciliation', () => {
       addDays(today, 30),
     ]);
     expect([...h.impacts.values()].map((item) => item.reason)).toEqual(expect.arrayContaining([
-      'Truck REPAIR-1 is under repair in VMMS.',
-      'Truck is no longer available in VMMS.',
+      'Truck REPAIR-1 is under repair in VMMMS.',
+      'Truck is no longer available in VMMMS.',
     ]));
     expect(h.notices).toHaveLength(4);
     expect(h.state.get('fleet')).toMatchObject({ correctedVehicleCount: 3, lastError: null });
@@ -220,7 +220,7 @@ describe('VMMS Flow A reconciliation', () => {
         cause: 'UNDER_MAINTENANCE',
         serviceDate: addDays(today, 1),
         windowEnd: addDays(today, 6),
-        reason: 'Truck READY-1 is under maintenance in VMMS.',
+        reason: 'Truck READY-1 is under maintenance in VMMMS.',
       }],
       snapshot: [{
         id: availableTruck,
@@ -314,7 +314,7 @@ describe('VMMS Flow A reconciliation', () => {
     expect(h.impacts.size).toBe(1);
     expect(h.impacts.get(impactedBooking)).toMatchObject({
       windowEnd: addDays(returningBy, -1),
-      reason: `Truck REPAIR-2 is under repair in VMMS. Expected back by ${returningBy}.`,
+      reason: `Truck REPAIR-2 is under repair in VMMMS. Expected back by ${returningBy}.`,
     });
     expect(h.impacts.has(safeBooking)).toBe(false);
   });
@@ -362,20 +362,20 @@ describe('VMMS Flow A reconciliation', () => {
         cause: 'UNDER_REPAIR',
         serviceDate: addDays(today, 1),
         windowEnd: addDays(today, 6),
-        reason: 'Truck REPAIR-1 is under repair in VMMS.',
+        reason: 'Truck REPAIR-1 is under repair in VMMMS.',
       }],
       snapshot: [],
     });
-    h.fleet.freshFleetSnapshot.mockRejectedValue(new Error('VMMS offline'));
+    h.fleet.freshFleetSnapshot.mockRejectedValue(new Error('VMMMS offline'));
 
-    await expect(h.service.reconcileFleet('poll')).rejects.toThrow('VMMS offline');
+    await expect(h.service.reconcileFleet('poll')).rejects.toThrow('VMMMS offline');
 
     expect(h.statuses.size).toBe(0);
     expect(h.impacts.size).toBe(1);
     expect(h.notices).toHaveLength(0);
     expect(h.jobOrders.get(bookingUuid)?.status).toBe('Pending');
     expect(h.bookingSync.markNeedsReschedule).toHaveBeenCalledWith([bookingUuid], { [bookingUuid]: 'UNDER_REPAIR' });
-    expect(h.state.get('fleet')).toMatchObject({ lastError: 'VMMS offline' });
+    expect(h.state.get('fleet')).toMatchObject({ lastError: 'VMMMS offline' });
   });
 
   it('skips reconciliation when another replica holds the advisory lock', async () => {
@@ -399,7 +399,7 @@ describe('VMMS Flow A reconciliation', () => {
     expect(h.tx.vmmsReconciliationState.upsert).not.toHaveBeenCalled();
   });
 
-  it('clears only VMMS impacts when bookings are reassigned or rescheduled', async () => {
+  it('clears only VMMMS impacts when bookings are reassigned or rescheduled', async () => {
     const reassignedBooking = uuid();
     const rescheduledBooking = uuid();
     const reassigned = { bookingUuid: reassignedBooking, vehicleId: repairTruck, serviceDate: addDays(today, 1) };
@@ -420,7 +420,7 @@ describe('VMMS Flow A reconciliation', () => {
         cause: 'UNDER_REPAIR',
         serviceDate,
         windowEnd: addDays(today, 6),
-        reason: 'Truck REPAIR-1 is under repair in VMMS.',
+        reason: 'Truck REPAIR-1 is under repair in VMMMS.',
       })),
       snapshot: [
         { id: repairTruck, plateNumber: 'REPAIR-1', status: 'UNDER_REPAIR', availabilityVersion: 1, updatedAt },
@@ -438,7 +438,7 @@ describe('VMMS Flow A reconciliation', () => {
   });
 });
 
-describe('VMMS Flow A catch-up schedule', () => {
+describe('VMMMS Flow A catch-up schedule', () => {
   it('runs at startup, polls every 30 seconds, and runs daily once after 02:00 Manila time', async () => {
     jest.useFakeTimers();
     const h = harness();

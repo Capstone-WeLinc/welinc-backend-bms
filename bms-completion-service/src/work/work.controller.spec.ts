@@ -2,7 +2,7 @@ import type { BmsRole } from '../completion-auth.guard';
 import { WorkController } from './work.controller';
 import type { WorkService } from './work.service';
 
-describe('WorkController VMMS odometer visibility', () => {
+describe('WorkController VMMMS odometer visibility', () => {
   const work = {
     list: jest.fn().mockResolvedValue([]),
     forBookings: jest.fn().mockResolvedValue([]),

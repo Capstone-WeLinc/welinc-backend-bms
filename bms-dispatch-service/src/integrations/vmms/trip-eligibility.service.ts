@@ -28,8 +28,8 @@ export const restrictedMessage = (window: RestrictedWindow | null) =>
   'Choose another truck or change the dispatch time.';
 
 /**
- * Spec bms/0083 (suite spec 0025): asks VMMS whether a truck may make this trip under number coding.
- * VMMS owns the rule; BMS sends only the trip's date, time, driving minutes and the Makati flag.
+ * Spec bms/0083 (suite spec 0025): asks VMMMS whether a truck may make this trip under number coding.
+ * VMMMS owns the rule; BMS sends only the trip's date, time, driving minutes and the Makati flag.
  * Off unless BMS_VMMS_TRIP_ELIGIBILITY_ENABLED is "true". When on, anything short of a clear answer blocks.
  */
 @Injectable()
@@ -56,7 +56,7 @@ export class TripEligibilityService {
   }
 
   async check(booking: BookingRecord, vehicleId: string | null | undefined, dispatchTime: string | null | undefined): Promise<TripEligibility> {
-    // A Subcon trip has no VMMS truck to check.
+    // A Subcon trip has no VMMMS truck to check.
     if (!this.enabled || !vehicleId) return { status: 'disabled' };
     const serviceDate = String(booking.date ?? '').slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(serviceDate) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(dispatchTime ?? '')) {
@@ -80,9 +80,9 @@ export class TripEligibilityService {
       // From the two addresses only: a route that merely passes through Makati is not detected.
       routeIncludesMakati: /\bmakati\b/i.test(`${pickupAddress} | ${deliveryAddress}`),
     });
-    if (!answer || answer.vehicleId !== vehicleId || typeof answer.eligible !== 'boolean') return unverified('VMMS did not answer.');
+    if (!answer || answer.vehicleId !== vehicleId || typeof answer.eligible !== 'boolean') return unverified('VMMMS did not answer.');
     if (answer.eligible) return { status: 'eligible' };
-    if (answer.reasonCode !== 'NUMBER_CODING') return unverified('VMMS gave a reason BMS does not know.');
+    if (answer.reasonCode !== 'NUMBER_CODING') return unverified('VMMMS gave a reason BMS does not know.');
     const window = answer.restrictedWindow as Partial<RestrictedWindow> | null | undefined;
     const restrictedWindow = window && /^\d{2}:\d{2}$/.test(window.start ?? '') && /^\d{2}:\d{2}$/.test(window.end ?? '')
       ? { start: window.start!, end: window.end! }

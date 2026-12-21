@@ -18,6 +18,6 @@ async function main() {
   for (const service of ['bms-booking', 'bms-dispatch', 'bms-completion', 'bms-analytics']) run(service, ['npm', 'run', 'seed', '--silent']);
   // The projection worker catches up by itself; this only makes the reports current right away.
   run('bms-analytics-projection', ['npm', 'run', 'once', '--silent']);
-  console.log('BMS demo seed complete. No auth accounts or VMMS trucks were created.');
+  console.log('BMS demo seed complete. No auth accounts or VMMMS trucks were created.');
 }
 main().catch(reportSeedFailure);

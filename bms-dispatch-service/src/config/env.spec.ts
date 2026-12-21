@@ -31,7 +31,7 @@ describe('validateEnv pre-trip checklist status', () => {
 });
 
 describe('validateEnv Flow F delivery flag', () => {
-  it('defaults Flow F VMMS delivery to disabled', () => {
+  it('defaults Flow F VMMMS delivery to disabled', () => {
     expect(validateEnv(validEnv).BMS_VMMS_FLOW_F_ENABLED).toBe(false);
   });
 

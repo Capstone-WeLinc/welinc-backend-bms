@@ -65,7 +65,7 @@ export const missingScope = (scope: string) =>
     'FORBIDDEN',
   );
 
-/** A service token with the scope, from a client the route doesn't accept (VRMS and VMMS answer the same). */
+/** A service token with the scope, from a client the route doesn't accept (VRMS and VMMMS answer the same). */
 export const wrongClient = () =>
   error(
     HttpStatus.FORBIDDEN,

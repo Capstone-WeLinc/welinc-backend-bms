@@ -563,7 +563,7 @@ export class WorkService {
       } else if (typeof submittedVmmsVehicleId === 'string' && UUID.test(submittedVmmsVehicleId)) {
         reportedVmmsVehicleId = submittedVmmsVehicleId;
       } else {
-        throw new BadRequestException('Invalid VMMS vehicle ID');
+        throw new BadRequestException('Invalid VMMMS vehicle ID');
       }
     } else {
       // Older mobile clients do not include the offline vehicle snapshot.

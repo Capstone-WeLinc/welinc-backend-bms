@@ -47,9 +47,9 @@ export type FleetVehicle = {
   availabilityVersion: number;
   garageId: string | null;
   updatedAt: string;
-  /** Date only (YYYY-MM-DD), set while under maintenance when VMMS knows it (spec bms/0077). */
+  /** Date only (YYYY-MM-DD), set while under maintenance when VMMMS knows it (spec bms/0077). */
   expectedBackAt?: string | null;
-  /** The active maintenance work order, from VMMS (spec _root/0020). */
+  /** The active maintenance work order, from VMMMS (spec _root/0020). */
   statusReason?: string | null;
   statusSince?: string | null;
   statusRemarks?: string | null;
@@ -72,7 +72,7 @@ export class VmmsFleetProvider implements FleetProvider {
   private readonly scheduleTokens: ServiceTokenClient;
   private readonly root: string;
   private readonly cache = new Map<string, { until: number; value: unknown }>();
-  // The last answer VMMS gave for each cached list, kept for when VMMS can't be reached (spec
+  // The last answer VMMMS gave for each cached list, kept for when VMMMS can't be reached (spec
   // bms/0026). Only lists use it: a fresh read for an assignment never does.
   private readonly lastGood = new Map<string, { at: number; value: unknown }>();
   private readonly servedStale = new Set<string>();
@@ -92,7 +92,7 @@ export class VmmsFleetProvider implements FleetProvider {
       audience: "VMMS",
       scope: "fleet.read",
     });
-    // Flow B's schedule feed has its own scope; VMMS refuses fleet.read on it.
+    // Flow B's schedule feed has its own scope; VMMMS refuses fleet.read on it.
     this.scheduleTokens = new ServiceTokenClient({
       tokenUrl: `${verify.internalUrl}/auth/token`,
       signer,
@@ -101,7 +101,7 @@ export class VmmsFleetProvider implements FleetProvider {
     });
   }
   async close() {}
-  // VMMS said a truck or garage changed (spec bms/0025). This replica reads fresh at once; others
+  // VMMMS said a truck or garage changed (spec bms/0025). This replica reads fresh at once; others
   // still answer from their own copy for up to 30 s.
   forgetCached() {
     this.cache.clear();
@@ -136,8 +136,8 @@ export class VmmsFleetProvider implements FleetProvider {
       if (error instanceof NotFoundException) throw error;
       const last = cached ? this.lastGood.get(path) : undefined;
       if (last) {
-        // VMMS is offline: show the last list. Ask again in 10 s, not on every page load, so a
-        // down VMMS doesn't make each request wait for the 3 s timeout
+        // VMMMS is offline: show the last list. Ask again in 10 s, not on every page load, so a
+        // down VMMMS doesn't make each request wait for the 3 s timeout
         this.servedStale.add(path);
         this.cache.set(path, { until: Date.now() + STALE_RETRY_MS, value: last.value });
         return last.value as T;
@@ -145,7 +145,7 @@ export class VmmsFleetProvider implements FleetProvider {
       throw unavailable();
     }
   }
-  /** Whether the truck list is VMMS's latest answer, or the last copy while VMMS is offline. */
+  /** Whether the truck list is VMMMS's latest answer, or the last copy while VMMMS is offline. */
   fleetSource(): FleetSource {
     const vehicles = this.lastGood.get(VEHICLES_PATH);
     return {
@@ -168,7 +168,7 @@ export class VmmsFleetProvider implements FleetProvider {
     const garageNames = new Map(garages.map((g) => [g.id, g.name]));
     return answer.vehicles.map((v) => {
       const p = byId.get(v.id);
-      // Under maintenance VMMS describes the work; BMS's own note is only the fallback (spec _root/0020).
+      // Under maintenance VMMMS describes the work; BMS's own note is only the fallback (spec _root/0020).
       const work = v.status === "UNDER_MAINTENANCE" ? v : undefined;
       return {
         id: v.id,
@@ -185,17 +185,17 @@ export class VmmsFleetProvider implements FleetProvider {
         requiredHelpers: p?.requiredHelpers ?? 0,
         driverId: p?.driverId ?? null,
         statusReason: work?.statusReason ?? p?.statusReason ?? null,
-        // VMMS sends a timestamp; the page shows the day in the Philippines.
+        // VMMMS sends a timestamp; the page shows the day in the Philippines.
         statusSince: work?.statusSince
           ? new Date(work.statusSince).toLocaleDateString("en-CA", { timeZone: "Asia/Manila" })
           : (p?.statusSince ?? null),
-        // Maintenance dates are VMMS's; repair dates are VRMS's, kept in the profile (spec bms/0077).
+        // Maintenance dates are VMMMS's; repair dates are VRMS's, kept in the profile (spec bms/0077).
         expectedBackAt: v.status === "UNDER_MAINTENANCE" ? (v.expectedBackAt ?? null) : (p?.expectedBackAt ?? null),
         statusRemarks: work?.statusRemarks ?? p?.statusRemarks ?? null,
       };
     });
   }
-  /** Spec bms/0072: every page of VMMS's maintenance schedules. A failed page fails the whole read. */
+  /** Spec bms/0072: every page of VMMMS's maintenance schedules. A failed page fails the whole read. */
   async maintenanceSchedules(): Promise<unknown[]> {
     const items: unknown[] = [];
     let cursor: string | null = null;
@@ -218,7 +218,7 @@ export class VmmsFleetProvider implements FleetProvider {
         !vehicle.id ||
         !vehicle.plateNumber ||
         !Number.isInteger(vehicle.availabilityVersion) ||
-        vehicle.availabilityVersion < 0 || // 0: never changed in VMMS
+        vehicle.availabilityVersion < 0 || // 0: never changed in VMMMS
         !Number.isFinite(Date.parse(vehicle.updatedAt)) ||
         !["AVAILABLE", "UNDER_REPAIR", "UNDER_MAINTENANCE"].includes(vehicle.status)
       ) {
@@ -274,17 +274,17 @@ export class VmmsFleetProvider implements FleetProvider {
           select: { changeType: true },
         });
         const message = lifecycle?.changeType === "VEHICLE_DEACTIVATED"
-          ? "Vehicle was deactivated in VMMS"
+          ? "Vehicle was deactivated in VMMMS"
           : lifecycle?.changeType === "VEHICLE_DELETED"
-            ? "Vehicle was deleted from VMMS"
-            : "Vehicle is no longer available in VMMS";
+            ? "Vehicle was deleted from VMMMS"
+            : "Vehicle is no longer available in VMMMS";
         throw vehicleUnavailable(message);
       }
       throw error;
     }
     if (vehicle.status !== "AVAILABLE") {
       const state = vehicle.status === "UNDER_REPAIR" ? "under repair" : "under maintenance";
-      throw vehicleUnavailable(`Vehicle is ${state} in VMMS`);
+      throw vehicleUnavailable(`Vehicle is ${state} in VMMMS`);
     }
     const [profile, drivers] = await Promise.all([
       this.prisma.vehicleDispatchProfile.findUnique({ where: { vehicleId } }),

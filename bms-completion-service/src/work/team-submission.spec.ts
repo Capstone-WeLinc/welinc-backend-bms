@@ -140,7 +140,7 @@ describe('WorkService.submitFromTeam', () => {
     expect(outcomes[0]).toMatchObject({ status: 'COMPLETED', postServiceStatus: 'Issue Reported', finalized: false });
   });
 
-  it('allows an omitted odometer with a VMMS vehicle and validates readings when supplied', async () => {
+  it('allows an omitted odometer with a VMMMS vehicle and validates readings when supplied', async () => {
     const service = setup();
     await service.submitFromTeam(BOOKING, form({ odometerKm: null }), DRIVER);
     expect(outcomes[0]).toMatchObject({
@@ -232,7 +232,7 @@ describe('WorkService.submitFromTeam', () => {
     );
   });
 
-  it('preserves the existing submission flow when no VMMS vehicle is assigned', async () => {
+  it('preserves the existing submission flow when no VMMMS vehicle is assigned', async () => {
     const service = setup({ vehicleId: null });
     await service.submitFromTeam(BOOKING, form({ vmmsVehicleId: null, odometerKm: null }), DRIVER);
     expect(outcomes[0].reportedOdometerKm).toBeNull();

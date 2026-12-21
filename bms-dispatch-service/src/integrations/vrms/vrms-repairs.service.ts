@@ -53,7 +53,7 @@ export const finishedWording = (status: string, ticketNumber: string, plate: str
     : { title: `Repair cancelled: ${ticketNumber}`, message: `${serviceDate} \u2014 truck ${plate} is no longer in repair. The repair was cancelled.` };
 /**
  * Spec bms/0057: routes 9, 10 and 12, and what the office reads about repairs. BMS never writes
- * truck status: availability still comes from VMMS only.
+ * truck status: availability still comes from VMMMS only.
  */
 @Injectable()
 export class VrmsRepairsService {

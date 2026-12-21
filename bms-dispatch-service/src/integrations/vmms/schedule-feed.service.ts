@@ -17,7 +17,7 @@ const STALE_MS = 5 * 60_000;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** One schedule from VMMS's feed, reduced to what BMS blocks on (spec bms/0072). */
+/** One schedule from VMMMS's feed, reduced to what BMS blocks on (spec bms/0072). */
 export type FeedSchedule = {
   maintenanceScheduleId: string;
   version: number;
@@ -40,8 +40,8 @@ export function isFeedSchedule(item: unknown): item is FeedSchedule {
 }
 
 /**
- * VMMS's item (their spec vmms/0045). Only `serviceDate` is blocked. Returns null when it can't be used:
- * malformed, or a live schedule whose truck or date VMMS doesn't know.
+ * VMMMS's item (their spec vmms/0045). Only `serviceDate` is blocked. Returns null when it can't be used:
+ * malformed, or a live schedule whose truck or date VMMMS doesn't know.
  */
 export function fromVmms(item: unknown): FeedSchedule | null {
   const raw = (item ?? {}) as Record<string, unknown>;
@@ -62,8 +62,8 @@ export function fromVmms(item: unknown): FeedSchedule | null {
 }
 
 /**
- * Spec bms/0072: VMMS saves its schedules without asking BMS. BMS reads them, blocks the dates at once
- * (PENDING) and flags the booked trips. Operations only acknowledges. Nothing here writes to VMMS.
+ * Spec bms/0072: VMMMS saves its schedules without asking BMS. BMS reads them, blocks the dates at once
+ * (PENDING) and flags the booked trips. Operations only acknowledges. Nothing here writes to VMMMS.
  */
 @Injectable()
 export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
@@ -81,10 +81,10 @@ export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
-    // Off until VMMS offers the feed
+    // Off until VMMMS offers the feed
     if (!this.enabled()) return;
     const run = () => void this.poll().catch((error) =>
-      this.logger.warn(`VMMS schedule feed read failed: ${error instanceof Error ? error.message : 'unknown error'}`));
+      this.logger.warn(`VMMMS schedule feed read failed: ${error instanceof Error ? error.message : 'unknown error'}`));
     this.timer = setInterval(run, POLL_MS);
     this.timer.unref?.();
     run();
@@ -107,7 +107,7 @@ export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
       for (const raw of await this.fleet.maintenanceSchedules()) {
         const item = fromVmms(raw);
         if (!item) {
-          this.logger.warn('Skipped an unusable schedule in the VMMS feed');
+          this.logger.warn('Skipped an unusable schedule in the VMMMS feed');
           continue;
         }
         changed = (await this.apply(item)) || changed;
@@ -149,7 +149,7 @@ export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
       }
       if (item.endDate < today) return false;
 
-      // A move: the block follows VMMS at once and needs a new acknowledgment
+      // A move: the block follows VMMMS at once and needs a new acknowledgment
       await tx.vmmsMaintenanceHold.updateMany({
         where: { maintenanceScheduleId: item.maintenanceScheduleId, state: { in: ['PENDING', 'CONFIRMED'] } },
         data: { state: 'REPLACED' },
@@ -233,7 +233,7 @@ export class ScheduleFeedService implements OnModuleInit, OnModuleDestroy {
     return fleet.some((item) => !taken.has(item.id) && item.status === 'AVAILABLE' && carriesType(typeOf(item), type));
   }
 
-  /** Records who saw which version. It changes no block, booking or Job Order, and VMMS isn't told. */
+  /** Records who saw which version. It changes no block, booking or Job Order, and VMMMS isn't told. */
   async acknowledge(id: string, actor: string) {
     await this.prisma.$transaction(async (tx: Prisma.TransactionClient) => {
       const found = await tx.vmmsMaintenanceHold.findUnique({ where: { id } });

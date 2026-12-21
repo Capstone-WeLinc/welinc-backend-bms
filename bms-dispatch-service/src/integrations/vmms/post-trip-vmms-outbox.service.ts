@@ -43,7 +43,7 @@ export class PostTripVmmsOutboxService implements OnModuleInit, OnModuleDestroy 
 
   onModuleInit() {
     if (!this.enabled) {
-      this.logger.log('Flow F.2 VMMS delivery is disabled; outbox candidates remain blocked');
+      this.logger.log('Flow F.2 VMMMS delivery is disabled; outbox candidates remain blocked');
       return;
     }
     this.timer = setInterval(() => void this.flush(), FLOW_F2_FLUSH_MS);
@@ -57,7 +57,7 @@ export class PostTripVmmsOutboxService implements OnModuleInit, OnModuleDestroy 
 
   async retryFailed(bookingUuid: string, inspectionId: string) {
     if (!UUID.test(bookingUuid) || !UUID.test(inspectionId)) throw new BadRequestException('bookingUuid and inspectionId must be UUIDs');
-    if (!this.enabled) throw new ConflictException('Flow F.2 VMMS delivery is disabled');
+    if (!this.enabled) throw new ConflictException('Flow F.2 VMMMS delivery is disabled');
     const inspection = await this.prisma.postTripInspection.findFirst({
       where: { id: inspectionId, bookingUuid, outcome: 'FAIL' },
       select: { id: true },
@@ -76,7 +76,7 @@ export class PostTripVmmsOutboxService implements OnModuleInit, OnModuleDestroy 
         blockReason: null,
       },
     });
-    if (!reset.count) throw new ConflictException('Only a failed VMMS handoff can be retried');
+    if (!reset.count) throw new ConflictException('Only a failed VMMMS handoff can be retried');
     await this.flush();
     return this.prisma.postTripVmmsOutbox.findUnique({ where: { inspectionId } });
   }
@@ -115,7 +115,7 @@ export class PostTripVmmsOutboxService implements OnModuleInit, OnModuleDestroy 
         RETURNING event_id, payload, attempts, first_tried_at`;
       for (const row of claimed) await this.deliver(row, now);
     } catch (error) {
-      this.logger.warn(`Flow F.2 VMMS outbox could not be flushed: ${error instanceof Error ? error.message : 'unknown error'}`);
+      this.logger.warn(`Flow F.2 VMMMS outbox could not be flushed: ${error instanceof Error ? error.message : 'unknown error'}`);
     } finally {
       this.flushing = false;
     }

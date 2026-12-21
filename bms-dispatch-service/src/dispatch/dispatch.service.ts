@@ -13,7 +13,7 @@ import { assignedNotices, crewAccounts, truckReplacedNotices } from '../notifica
 const TRAVEL_CACHE_MS = 6 * 60 * 60 * 1000;
 
 /**
- * Spec bms/0056: a truck with no booked type stored only has its VMMS size category. These are the
+ * Spec bms/0056: a truck with no booked type stored only has its VMMMS size category. These are the
  * booked types each category can carry (the spec bms/0030 rule). Heavy Duty has none.
  */
 const CATEGORY_TRUCK_TYPES: Record<string, string[]> = {
@@ -104,7 +104,7 @@ export class DispatchService {
     if (only && !only.length) return;
     if (typeof this.prisma.$executeRaw !== 'function') return;
     // A Pending order attached to a reschedule status must stay Pending even after the
-    // temporary VMMS impact row clears. Check Booking's owning service before repairing it.
+    // temporary VMMMS impact row clears. Check Booking's owning service before repairing it.
     const candidates = await this.prisma.$queryRaw<Array<{ bookingUuid: string }>>`
       SELECT jo.booking_uuid::text AS "bookingUuid"
       FROM dispatch_job_orders AS jo
@@ -518,7 +518,7 @@ export class DispatchService {
     if (!next || !carriesType(typeOf(next), wanted)) {
       throw new ConflictException('The replacement must be the same truck type the customer chose');
     }
-    // AVAILABLE in VMMS (not under repair or maintenance), crew still valid, and free on the date.
+    // AVAILABLE in VMMMS (not under repair or maintenance), crew still valid, and free on the date.
     await this.fleet.checkAssignment(vehicleId, assignment.driverId, assignment.helperIds, String(booking.date ?? ''));
     const held = await this.prisma.dispatchAssignment.findFirst({ where: {
       bookingUuid: { not: id }, serviceDate: booking.date, vehicleId, state: { in: ['PENDING', 'CONFIRMED', 'RELEASING'] },

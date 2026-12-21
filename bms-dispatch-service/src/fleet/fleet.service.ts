@@ -188,7 +188,7 @@ export class FleetService {
       .map((item) => ({ vmmsVehicleId: item.vehicleId, bookingUuid: item.bookingUuid, bookingNo: byId.get(item.bookingUuid)?.bookingNo ?? null, startedAt: item.startedAt.toISOString() }));
   }
 
-  /** Spec bms/0050 AC-22: what VMMS reads to show In Transit (display only). */
+  /** Spec bms/0050 AC-22: what VMMMS reads to show In Transit (display only). */
   async inTransitTrips() {
     const trips = await this.openTrips();
     return { items: trips.map(({ vmmsVehicleId, bookingNo, startedAt }) => ({ vmmsVehicleId, bookingNo, startedAt })), generatedAt: new Date().toISOString() };
@@ -303,12 +303,12 @@ export class FleetService {
     });
   }
 
-  /** View-only inventory from VMMS, enriched with BMS assignment details. */
+  /** View-only inventory from VMMMS, enriched with BMS assignment details. */
   async vehicleAvailability() {
     return this.availabilityRows(await this.availabilityBase());
   }
 
-  /** The availability page's list with where it came from, for the "VMMS offline" note (spec bms/0026). */
+  /** The availability page's list with where it came from, for the "VMMMS offline" note (spec bms/0026). */
   async vehicleAvailabilityWithSource() {
     const vehicles = await this.vehicleAvailability();
     return { vehicles, fleet: this.provider.fleetSource() };
@@ -321,7 +321,7 @@ export class FleetService {
    */
   async vehicleAvailabilityPage(query: AvailabilityQuery) {
     const bases = await this.availabilityBase();
-    // Number coding right now (spec bms/0083), which VMMS answers: a coded truck that would read
+    // Number coding right now (spec bms/0083), which VMMMS answers: a coded truck that would read
     // "Available" reads "Unavailable", and the "Unavailable" filter lists every coded truck.
     const { status } = query;
     let matching = bases.filter((base) => matchesAvailabilityQuery(base, { ...query, status: 'All' }));
@@ -411,7 +411,7 @@ export class FleetService {
           ? 'under repair'
           : vehicle?.status === 'UNDER_MAINTENANCE'
             ? 'under maintenance'
-            : 'no longer available in VMMS';
+            : 'no longer available in VMMMS';
         throw new ConflictException({ code: 'VEHICLE_UNAVAILABLE', message: `Vehicle is ${state}` });
       }
       if (!driver || !['Available', 'On Duty'].includes(driver.status ?? 'Available')) {

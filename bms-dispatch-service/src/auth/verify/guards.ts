@@ -76,7 +76,7 @@ export async function checkPerson(
 /**
  * A guard for routes meant for services: a person's token answers 403 `WRONG_TOKEN_USE`, a
  * service token without `scope` 403 `FORBIDDEN` (contract 0001 section 4, version 8), and with
- * `clientId` a token from any other client 403 `FORBIDDEN` (as VMMS's copy does). The checked
+ * `clientId` a token from any other client 403 `FORBIDDEN` (as VMMMS's copy does). The checked
  * token is put on `request.service`.
  */
 export function requireService(

@@ -6,7 +6,7 @@ import {
   balanceDue, COLLECTION_METHOD, INSURANCE_PRICE, COD_CHARGE, MINIMUM_DEMO_BOOKINGS,
 } from '../scripts/demo-common.mjs';
 
-// The local VMMS fleet today (6 trucks) and a slice of the truck rates catalog.
+// The local VMMMS fleet today (6 trucks) and a slice of the truck rates catalog.
 const fleet = [
   { id: 'v-cak', plateNumber: 'CAK 9043', make: 'Mitsubishi', model: 'Fuso FE', truckSizeCategory: 'Medium Duty', capacity: 0, garage: 'Sta. Rosa' },
   { id: 'v-ndg', plateNumber: 'NDG 5821', make: 'Isuzu', model: 'Elf NKR', truckSizeCategory: 'Light Duty', capacity: 0, garage: 'Marikina' },
@@ -33,7 +33,7 @@ const price = new Map(materials.map((m) => [m.name, Number(m.price)]));
 const anchor = '2026-11-30';
 const plan = planDemo({ anchor, trucks, rates, materials, lastNumbers: { 20261118: 1 } });
 
-test('VMMS trucks map to the BMS truck type a customer books (C2)', () => {
+test('VMMMS trucks map to the BMS truck type a customer books (C2)', () => {
   assert.deepEqual(fleet.map(truckTypeFor), [TRUCK_TYPES.sixWheeler, TRUCK_TYPES.closedVan, null, TRUCK_TYPES.van, null, TRUCK_TYPES.closedVan]);
   assert.equal(truckTypeFor({ truckSizeCategory: 'Light Duty', capacity: 1000 }), TRUCK_TYPES.van);
   assert.equal(truckTypeFor({ truckSizeCategory: 'Light Duty', capacity: 3500 }), TRUCK_TYPES.closedVan);

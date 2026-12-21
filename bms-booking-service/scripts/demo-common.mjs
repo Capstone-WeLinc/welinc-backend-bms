@@ -58,7 +58,7 @@ export const unit = (key) => random(key)();
 export const TRUCK_TYPES = { van: '4W L300 FB Van', closedVan: '10ft. Closed Van', sixWheeler: '6W 14ft. with Lifter' };
 const VAN_MODELS = /L300|Hilux|Hiace|H100|Starex|Urvan|Carry|Traviz/i;
 
-/** The BMS truck type a VMMS truck can be booked as, or null when BMS has no rate for it. */
+/** The BMS truck type a VMMMS truck can be booked as, or null when BMS has no rate for it. */
 export function truckTypeFor(vehicle) {
   const category = String(vehicle?.truckSizeCategory ?? '');
   if (Object.values(TRUCK_TYPES).includes(category)) return category;
@@ -539,7 +539,7 @@ export function serviceAuth() {
         return response.json();
       });
     },
-    /** Every VMMS truck with the BMS truck type it can be booked as and its garage name. */
+    /** Every VMMMS truck with the BMS truck type it can be booked as and its garage name. */
     async fleet() {
       const client = await tokens('VMMS', 'fleet.read');
       const get = (path) => client.withToken(async (token) => {

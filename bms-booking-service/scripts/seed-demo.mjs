@@ -1,4 +1,4 @@
-// Booking's part of the demo (spec bms/0030): plan a year of bookings on the VMMS fleet, again each
+// Booking's part of the demo (spec bms/0030): plan a year of bookings on the VMMMS fleet, again each
 // day it runs so the window moves with today (spec bms/0045), then insert what is missing. Runs as the second step of `npm run seed`; safe to run again.
 import { assertSeedAllowed } from './seed-guard.mjs';
 import { seedBookingFeatures } from './seed-features.mjs';
@@ -41,7 +41,7 @@ async function currentPlan(db) {
   let trucks;
   try { trucks = (await serviceAuth().fleet()).filter((t) => t.truckType); }
   catch (error) {
-    if (saved) { console.log('VMMS fleet unavailable; using the stored demo plan.'); return { plan: saved }; }
+    if (saved) { console.log('VMMMS fleet unavailable; using the stored demo plan.'); return { plan: saved }; }
     throw error;
   }
   if (!trucks.length) throw seedError('NO_BOOKABLE_VMMS_TRUCK');

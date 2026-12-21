@@ -243,7 +243,7 @@ describe('PreTripService', () => {
     expect(payloads[0]).not.toHaveProperty('driverUserId');
   });
 
-  it('surfaces the blocked VMMS handoff state in the Operations review response', async () => {
+  it('surfaces the blocked VMMMS handoff state in the Operations review response', async () => {
     PRE_TRIP_CHECKLIST.status = 'ACTIVE';
     const { service, prisma } = setup();
     const blockedHandoff = {

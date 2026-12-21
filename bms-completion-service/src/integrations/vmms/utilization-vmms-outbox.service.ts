@@ -115,7 +115,7 @@ export class UtilizationVmmsOutboxService implements OnModuleInit, OnModuleDestr
 
   onModuleInit() {
     if (!this.enabled) {
-      this.logger.log('Flow E VMMS delivery is disabled; summaries remain blocked');
+      this.logger.log('Flow E VMMMS delivery is disabled; summaries remain blocked');
       return;
     }
     this.timer = setInterval(() => void this.flush(), FLOW_E_FLUSH_MS);
@@ -132,7 +132,7 @@ export class UtilizationVmmsOutboxService implements OnModuleInit, OnModuleDestr
   }
 
   async generate(vmmsVehicleId: string, periodStart: string, periodEnd: string): Promise<FlowEUtilizationOutbox> {
-    if (!UUID.test(vmmsVehicleId)) throw new ConflictException('Invalid VMMS vehicle ID');
+    if (!UUID.test(vmmsVehicleId)) throw new ConflictException('Invalid VMMMS vehicle ID');
     if (!validMonthlyPeriod(periodStart, periodEnd)) {
       throw new ConflictException('Flow E periods must be complete Manila calendar months');
     }
@@ -304,7 +304,7 @@ export class UtilizationVmmsOutboxService implements OnModuleInit, OnModuleDestr
 
   async retryFailed(eventId: string) {
     if (!UUID.test(eventId)) throw new NotFoundException('Utilization summary event not found');
-    if (!this.enabled) throw new ConflictException('Flow E VMMS delivery is disabled');
+    if (!this.enabled) throw new ConflictException('Flow E VMMMS delivery is disabled');
     const reset = await this.prisma.flowEUtilizationOutbox.updateMany({
       where: { eventId, status: 'FAILED' },
       data: {
@@ -357,7 +357,7 @@ export class UtilizationVmmsOutboxService implements OnModuleInit, OnModuleDestr
         RETURNING event_id, payload, attempts, first_tried_at`;
       for (const row of claimed) await this.deliver(row, now);
     } catch (error) {
-      this.logger.warn(`Flow E VMMS outbox could not be flushed: ${error instanceof Error ? error.message : 'unknown error'}`);
+      this.logger.warn(`Flow E VMMMS outbox could not be flushed: ${error instanceof Error ? error.message : 'unknown error'}`);
     } finally {
       this.flushing = false;
     }

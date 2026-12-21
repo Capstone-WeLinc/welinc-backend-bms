@@ -82,7 +82,7 @@ export class TripOdometerVmmsOutboxService implements OnModuleInit, OnModuleDest
 
   onModuleInit() {
     if (!this.enabled) {
-      this.logger.log('Flow D VMMS delivery is disabled; outbox candidates remain blocked');
+      this.logger.log('Flow D VMMMS delivery is disabled; outbox candidates remain blocked');
       return;
     }
     this.timer = setInterval(() => void this.flush(), FLOW_D_FLUSH_MS);
@@ -139,7 +139,7 @@ export class TripOdometerVmmsOutboxService implements OnModuleInit, OnModuleDest
 
   async retryFailed(bookingUuid: string) {
     if (!UUID.test(bookingUuid)) throw new NotFoundException('Post-service record not found');
-    if (!this.enabled) throw new ConflictException('Flow D VMMS delivery is disabled');
+    if (!this.enabled) throw new ConflictException('Flow D VMMMS delivery is disabled');
     const outcome = await this.prisma.workOutcome.findUnique({
       where: { bookingUuid },
       select: { flowDEligible: true },
@@ -197,7 +197,7 @@ export class TripOdometerVmmsOutboxService implements OnModuleInit, OnModuleDest
         RETURNING event_id, payload, attempts, first_tried_at`;
       for (const row of claimed) await this.deliver(row, now);
     } catch (error) {
-      this.logger.warn(`Flow D VMMS outbox could not be flushed: ${error instanceof Error ? error.message : 'unknown error'}`);
+      this.logger.warn(`Flow D VMMMS outbox could not be flushed: ${error instanceof Error ? error.message : 'unknown error'}`);
     } finally {
       this.flushing = false;
     }
