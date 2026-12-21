@@ -74,6 +74,8 @@ function assignmentFields(input: Record<string, unknown>) {
     vehicleId: subcon ? null : String(input.vehicleId ?? ''),
     driverId: subcon ? null : String(input.driverId ?? ''),
     helperIds: input.helperIds,
+    // Spec bms/0088: Operations may knowingly use a truck from another garage.
+    borrowFromOtherGarage: input.borrowFromOtherGarage === true,
   };
 }
 
@@ -438,7 +440,7 @@ export class DispatchService {
 
   async validateAssignment(id: string, input: Record<string, unknown>) {
     requireUuid(id);
-    const { dispatchTime, garage, deliveryType, vehicleId, driverId, helperIds, subcon } = assignmentFields(input);
+    const { dispatchTime, garage, deliveryType, vehicleId, driverId, helperIds, subcon, borrowFromOtherGarage } = assignmentFields(input);
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(dispatchTime) || (!subcon && !garage) || !['Inhouse', 'Subcon'].includes(deliveryType) ||
       !Array.isArray(helperIds) || helperIds.length === 0 || helperIds.some((value) => typeof value !== 'string')) {
       throw new BadRequestException(subcon
@@ -462,6 +464,7 @@ export class DispatchService {
       if (!activeGarage) throw new BadRequestException('Garage is unavailable');
     }
     await this.fleet.checkAssignment(vehicleId, driverId, helperIds as string[], String(booking.date ?? ''));
+    if (!subcon && !borrowFromOtherGarage) await this.fleet.assertTruckInGarage(vehicleId, garage);
     // Spec bms/0072: asked here first, so a refused reassignment keeps the team it has
     if (vehicleId) await assertNoMaintenance(this.prisma, vehicleId, String(booking.date ?? ''));
     // Spec bms/0083: after the truck's own availability, so a repair or maintenance reason still wins.
@@ -520,6 +523,7 @@ export class DispatchService {
     }
     // AVAILABLE in VMMMS (not under repair or maintenance), crew still valid, and free on the date.
     await this.fleet.checkAssignment(vehicleId, assignment.driverId, assignment.helperIds, String(booking.date ?? ''));
+    await this.fleet.assertTruckInGarage(vehicleId, assignment.garage);
     const held = await this.prisma.dispatchAssignment.findFirst({ where: {
       bookingUuid: { not: id }, serviceDate: booking.date, vehicleId, state: { in: ['PENDING', 'CONFIRMED', 'RELEASING'] },
     } });

@@ -34,6 +34,7 @@ function setup(over: { booking?: Record<string, unknown>; assignment?: Record<st
   const fleetService = {
     vehicles: jest.fn(async () => fleet),
     checkAssignment: jest.fn(async () => { if (over.checkError) throw over.checkError; return {}; }),
+    assertTruckInGarage: jest.fn(),
   };
   const service = new DispatchService(prisma as never, bookings as never, fleetService as never);
   jest.spyOn(service as never, 'takeTruck' as never).mockImplementation((async (_v: unknown, _d: unknown, write: (t: typeof tx) => unknown) => write(tx)) as never);
@@ -53,6 +54,16 @@ describe('replaceFlaggedVehicle', () => {
     const sent = JSON.stringify(tx.notificationOutbox.createMany.mock.calls);
     expect(tx.vmmsWorkImpact.deleteMany).toHaveBeenCalledWith({ where: { bookingUuid: id } });
     for (const text of ['driver-user', 'helper-user', 'crew.truck_replaced', 'OLD-111', 'NEW-222']) expect(sent).toContain(text);
+  });
+
+  // Spec bms/0088: the replacement has to belong to the garage the booking is dispatched from.
+  it('refuses a replacement truck from another garage without changing anything', async () => {
+    const { service, tx, bookings, fleetService } = setup();
+    fleetService.assertTruckInGarage.mockRejectedValueOnce(new ConflictException('NEW-222 belongs to Cavite Branch, not Marikina.'));
+    await expect(service.replaceFlaggedVehicle(id, { vehicleId: newTruck }, 'actor')).rejects.toBeInstanceOf(ConflictException);
+    expect(fleetService.assertTruckInGarage).toHaveBeenCalledWith(newTruck, (confirmed as { garage?: string }).garage);
+    expect(tx.dispatchAssignment.update).not.toHaveBeenCalled();
+    expect(bookings.command).not.toHaveBeenCalled();
   });
 
   it.each([
