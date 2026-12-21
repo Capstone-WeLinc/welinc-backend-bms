@@ -22,13 +22,56 @@ describe('number coding is enforced on the server', () => {
       vmmsMaintenanceHold: { findMany: jest.fn().mockResolvedValue([]) },
       $transaction: jest.fn(),
     };
-    const fleet = { garages: jest.fn().mockResolvedValue([{ name: 'Marikina' }]), checkAssignment: jest.fn() };
+    const fleet = { garages: jest.fn().mockResolvedValue([{ name: 'Marikina' }]), checkAssignment: jest.fn(), assertTruckInGarage: jest.fn() };
     const service = new DispatchService(prisma as never, { get: jest.fn().mockResolvedValue(booking) } as never, fleet as never, eligibility as never);
     await expect(service.validateAssignment(id, {
       dispatchTime: '08:00', garage: 'Marikina', deliveryType: 'Inhouse', vehicleId, driverId: id, helperIds: [id],
     })).rejects.toThrow('Number Coding');
     expect(eligibility.assertEligible).toHaveBeenCalledWith(booking, vehicleId, '08:00');
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  // Spec bms/0088: the truck has to belong to the garage the booking is dispatched from.
+  it('refuses a truck from another garage before anything is written', async () => {
+    const prisma = {
+      dispatchAssignment: { findUnique: jest.fn().mockResolvedValue(null) },
+      vmmsMaintenanceHold: { findMany: jest.fn().mockResolvedValue([]) },
+      $transaction: jest.fn(),
+    };
+    const fleet = {
+      garages: jest.fn().mockResolvedValue([{ name: 'Marikina' }]),
+      checkAssignment: jest.fn(),
+      assertTruckInGarage: jest.fn().mockRejectedValue(new Error('belongs to Cavite Branch, not Marikina')),
+    };
+    const eligibility = { assertEligible: jest.fn() };
+    const service = new DispatchService(prisma as never, { get: jest.fn().mockResolvedValue(booking) } as never, fleet as never, eligibility as never);
+    await expect(service.validateAssignment(id, {
+      dispatchTime: '08:00', garage: 'Marikina', deliveryType: 'Inhouse', vehicleId, driverId: id, helperIds: [id],
+    })).rejects.toThrow('belongs to Cavite Branch');
+    expect(fleet.assertTruckInGarage).toHaveBeenCalledWith(vehicleId, 'Marikina');
+    expect(eligibility.assertEligible).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('lets a truck of another garage through only when it is chosen on purpose', async () => {
+    const prisma = {
+      dispatchAssignment: { findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn().mockResolvedValue(null) },
+      vmmsMaintenanceHold: { findMany: jest.fn().mockResolvedValue([]) },
+      $transaction: jest.fn(),
+    };
+    const fleet = {
+      garages: jest.fn().mockResolvedValue([{ name: 'Marikina' }]),
+      checkAssignment: jest.fn(),
+      assertTruckInGarage: jest.fn().mockRejectedValue(new Error('belongs to Cavite Branch, not Marikina')),
+      vehicles: jest.fn().mockResolvedValue([]), drivers: jest.fn().mockResolvedValue([]), helpers: jest.fn().mockResolvedValue([]),
+    };
+    const eligibility = { assertEligible: jest.fn() };
+    const bookings = { get: jest.fn().mockResolvedValue(booking), pendingChange: jest.fn().mockResolvedValue({ pending: false }) };
+    const service = new DispatchService(prisma as never, bookings as never, fleet as never, eligibility as never);
+    await expect(service.validateAssignment(id, {
+      dispatchTime: '08:00', garage: 'Marikina', deliveryType: 'Inhouse', vehicleId, driverId: id, helperIds: [id], borrowFromOtherGarage: true,
+    })).resolves.toMatchObject({ garage: 'Marikina', vehicleId });
+    expect(fleet.assertTruckInGarage).not.toHaveBeenCalled();
   });
 
   it('refuses a trip start before it is recorded', async () => {

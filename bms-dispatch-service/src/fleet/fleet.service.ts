@@ -1,3 +1,4 @@
+import { truckInGarage } from './garage-match';
 import { DirectoryClient } from '../auth/directory.client';
 import { accountFields, linkedCrew } from './crew-roster';
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
@@ -146,6 +147,18 @@ export class FleetService {
   ) {}
 
   garages() { return this.provider.garages(); }
+
+  /** Spec bms/0088: the truck has to belong to the garage the booking is dispatched from. */
+  async assertTruckInGarage(vehicleId: string | null, garage: string | null | undefined) {
+    if (!vehicleId || !garage) return;
+    const truck = (await this.provider.vehicles()).find((item) => item.id === vehicleId);
+    if (truck && !truckInGarage(truck.garage, garage)) {
+      throw new ConflictException({
+        code: 'TRUCK_GARAGE_MISMATCH',
+        message: `${truck.plateNumber} belongs to ${truck.garage}, not ${garage}. Choose a truck from ${garage}.`,
+      });
+    }
+  }
 
   async vehicles() {
     const [rows, activeAssignments] = await Promise.all([
