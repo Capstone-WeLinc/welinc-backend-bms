@@ -62,6 +62,7 @@ describe('who may call the VRMS routes', () => {
 
   it.each([
     ['schedule', 'schedule.read'],
+    ['lastTrip', 'schedule.read'],
     ['repairUpdate', 'repair.update.write'],
     ['expediteAnswer', 'repair.update.write'],
   ] as const)('%s lets VRMS in and refuses every other caller', async (handler, scope) => {

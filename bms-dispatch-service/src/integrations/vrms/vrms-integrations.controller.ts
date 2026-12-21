@@ -2,6 +2,7 @@ import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Qu
 import { ServiceRoute } from '../../auth/verify';
 import { ExpediteAnswerDto, RepairUpdateDto } from './vrms.dto';
 import { VrmsRepairsService } from './vrms-repairs.service';
+import { LastTripService } from './last-trip.service';
 
 /**
  * Spec bms/0057: the routes VRMS calls, reached through the BMS gateway at /bms/integrations/vrms/*.
@@ -9,7 +10,7 @@ import { VrmsRepairsService } from './vrms-repairs.service';
  */
 @Controller('integrations/vrms')
 export class VrmsIntegrationsController {
-  constructor(private readonly repairs: VrmsRepairsService) {}
+  constructor(private readonly repairs: VrmsRepairsService, private readonly trips: LastTripService) {}
 
   /** Route 9. */
   @ServiceRoute('schedule.read', 'vrms')
@@ -17,6 +18,14 @@ export class VrmsIntegrationsController {
   @Header('Cache-Control', 'no-store')
   schedule(@Param('vmmsVehicleId', ParseUUIDPipe) vehicleId: string, @Query('days') days?: string) {
     return this.repairs.schedule(vehicleId, days);
+  }
+
+  /** Route 19. */
+  @ServiceRoute('schedule.read', 'vrms')
+  @Get('vehicles/:vmmsVehicleId/last-trip')
+  @Header('Cache-Control', 'no-store')
+  lastTrip(@Param('vmmsVehicleId', ParseUUIDPipe) vehicleId: string, @Query('before') before?: string) {
+    return this.trips.lastTrip(vehicleId, before);
   }
 
   /** Route 10. */
