@@ -45,6 +45,8 @@ import { TripEligibilityService } from './integrations/vmms/trip-eligibility.ser
 import { ScheduleFeedService } from './integrations/vmms/schedule-feed.service';
 import { ExpediteService } from './integrations/vrms/expedite.service';
 import { VrmsClient } from './integrations/vrms/vrms.client';
+import { LastTripService } from './integrations/vrms/last-trip.service';
+import { CompletionClient } from './integrations/vrms/completion.client';
 
 @Module({
   imports: [ConfigModule.forRoot({ isGlobal: true, validate: validateEnv }), BmsAuthModule],
@@ -54,6 +56,6 @@ import { VrmsClient } from './integrations/vrms/vrms.client';
     FleetService, BookingClient, AuditProvider, CrewLeaveService, CrewAvailabilityService, CrewProfileService,
     LicenseExpiryReminderService, TeamJobOrdersService, PreTripService, PreTripVmmsOutboxService, VmmsFlowFClient,
     PostTripService, PostTripVmmsOutboxService, VmmsFlowF2Client,
-    VmmsEventsService, VmmsFlowAService, VrmsClient, VrmsRepairsService, ExpediteService, MaintenanceService, ScheduleFeedService, TripEligibilityService],
+    VmmsEventsService, VmmsFlowAService, VrmsClient, VrmsRepairsService, ExpediteService, MaintenanceService, ScheduleFeedService, TripEligibilityService, LastTripService, CompletionClient],
 })
 export class AppModule {}
