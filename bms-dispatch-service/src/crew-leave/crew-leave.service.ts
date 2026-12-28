@@ -16,7 +16,6 @@ import { conflictNotices, leaveDecidedNotices, leaveFiledNotices } from '../noti
  */
 
 export type CrewType = 'DRIVER' | 'HELPER';
-export type LeaveKind = 'LEAVE' | 'EMERGENCY';
 type Row = {
   id: string; crewType: string; crewId: string; crewName: string; kind: string;
   startDate: string; endDate: string; reason: string; status: string; requestedBy: string; requestedAt: Date;

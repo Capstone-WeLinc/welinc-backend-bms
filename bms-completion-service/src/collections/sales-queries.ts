@@ -43,26 +43,7 @@ export function salesRowsSql(completedOnly: boolean, range: SalesRange = {}) {
     WHERE r.projection_state = 'SYNCED' ${dated('r.business_date', range)}`;
 }
 
-export type SalesKey = { collection_id: string; refund_id: string | null };
-
 export const salesPageSql = (completedOnly: boolean, offset: number, limit: number | 'all') => Prisma.sql`
   SELECT collection_id, refund_id FROM (${salesRowsSql(completedOnly)}) rows
   ORDER BY date DESC, kind, at DESC, coalesce(refund_id, collection_id)
   OFFSET ${offset} ${limit === 'all' ? Prisma.empty : Prisma.sql`LIMIT ${limit}`}`;
-
-export const salesCountSql = (completedOnly: boolean) => Prisma.sql`SELECT count(*)::int AS total FROM (${salesRowsSql(completedOnly)}) rows`;
-
-export type SalesMonth = { month: string; in_house: number; subcontract: number; cash: bigint; bdo: bigint; gcash: bigint; xendit: bigint; total: bigint };
-
-/** Each month's trips (refund rows count too, as on the page) and money in cents, for one year. */
-export const salesYearSql = (year: string) => Prisma.sql`
-  SELECT substr(date, 6, 2) AS month,
-    count(*) FILTER (WHERE lower(type) = 'inhouse')::int AS in_house,
-    count(*) FILTER (WHERE lower(type) = 'subcon')::int AS subcontract,
-    coalesce(sum(cents) FILTER (WHERE method = 'Cash'), 0)::bigint AS cash,
-    coalesce(sum(cents) FILTER (WHERE method = 'BDO'), 0)::bigint AS bdo,
-    coalesce(sum(cents) FILTER (WHERE method = 'GCash'), 0)::bigint AS gcash,
-    coalesce(sum(cents) FILTER (WHERE method = 'Xendit'), 0)::bigint AS xendit,
-    coalesce(sum(cents), 0)::bigint AS total
-  FROM (${salesRowsSql(false, { from: `${year}-01-01`, to: `${year}-12-31` })}) rows
-  GROUP BY 1`;
