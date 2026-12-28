@@ -9,6 +9,4 @@ export const HELP_TIP_IDS = [
   'sales-report', 'reports', 'team', 'my-submissions', 'daily-sales',
 ] as const;
 
-export type HelpChange = { dismissWelcome: true } | { stepDone: string } | { tipSeen: string };
-
 export type HelpProgressView = { welcomeDismissedAt: string | null; stepsDone: string[]; tipsSeen: string[] };
